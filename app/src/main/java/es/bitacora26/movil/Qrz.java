@@ -20,21 +20,41 @@ final class Qrz {
     Qrz(SharedPreferences prefs) { this.prefs = prefs; }
 
     /** La cuenta de QRZ.com del PC (llega por el WiFi); si no, la que se haya escrito en el móvil. */
-    private String usuario() { String u = prefs.getString("qrzUsuario", ""); return u.isEmpty() ? new Servicios(prefs).s("QRZ_USER") : u; }
-    private String clave() { String c = prefs.getString("qrzClave", ""); return c.isEmpty() ? new Servicios(prefs).s("QRZ_PWD") : c; }
+    // Como el PC: se busca con la cuenta general de QRZ.com (Servicios online → QRZ.com), que llega del PC por el WiFi
+    String usuario() {
+        String u = prefs.getString("qrzUsuario", "");
+        Servicios s = new Servicios(prefs);
+        if (u.isEmpty()) u = s.s("BUSCAR_QRZ_USER");
+        return u.isEmpty() ? s.s("QRZ_USER") : u;
+    }
+    private String clave() {
+        String c = prefs.getString("qrzClave", "");
+        Servicios s = new Servicios(prefs);
+        if (c.isEmpty()) c = s.s("BUSCAR_QRZ_PWD");
+        return c.isEmpty() ? s.s("QRZ_PWD") : c;
+    }
+
+    /** Por qué no ha encontrado nada la última vez ("" si ha ido bien o simplemente no está). */
+    volatile String ultimoError = "";
 
     boolean configurado() { return !usuario().isEmpty() && !clave().isEmpty(); }
 
     /** {nombre, qth, grid} si el indicativo está en QRZ.com; null si no está (o no se ha podido consultar). Fuera del hilo de la pantalla. */
     String[] buscar(String call) {
-        if (!configurado() || call == null || call.trim().isEmpty()) return null;
+        ultimoError = "";
+        if (call == null || call.trim().isEmpty()) return null;
+        if (!configurado()) {   // sin QRZ.com: HamQTH, como el PC
+            String[] h = buscarHamQth(call);
+            if (h == null && ultimoError.isEmpty()) ultimoError = "no hay cuenta de QRZ.com ni de HamQTH (llegan del PC al sincronizar)";
+            return h;
+        }
         try {
             for (int intento = 0; intento < 2; intento++) {
                 if (sesion == null || sesion.isEmpty()) {
                     String xml = get("https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuario(), "UTF-8")
                             + ";password=" + URLEncoder.encode(clave(), "UTF-8") + ";agent=Bitacora26-movil");
                     sesion = etiqueta(xml, "Key");
-                    if (sesion.isEmpty()) return null;
+                    if (sesion.isEmpty()) { String e = etiqueta(xml, "Error"); ultimoError = "QRZ.com: " + (e.isEmpty() ? "no contesta" : e); return null; }
                 }
                 String xml = get("https://xmldata.qrz.com/xml/current/?s=" + sesion + ";callsign=" + URLEncoder.encode(call.trim(), "UTF-8"));
                 if (xml.contains("Session Timeout") || xml.contains("Invalid session key")) { sesion = null; continue; }
@@ -44,7 +64,35 @@ final class Qrz {
                 if (qth.isEmpty()) qth = etiqueta(xml, "addr2");
                 return new String[]{nombre, qth, etiqueta(xml, "grid")};
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) { ultimoError = "sin conexión con QRZ.com"; }
+        return null;
+    }
+
+    /** HamQTH (gratis), con la cuenta de HamQTH del operador que llega del PC. */
+    private String hamqthSesion;
+
+    String[] buscarHamQth(String call) {
+        Servicios s = new Servicios(prefs);
+        String u = s.s("HAMQTH_USER"), p = s.s("HAMQTH_PWD");
+        if (u.isEmpty() || p.isEmpty()) return null;
+        try {
+            for (int intento = 0; intento < 2; intento++) {
+                if (hamqthSesion == null || hamqthSesion.isEmpty()) {
+                    String xml = get("https://www.hamqth.com/xml.php?u=" + URLEncoder.encode(u, "UTF-8") + "&p=" + URLEncoder.encode(p, "UTF-8"));
+                    hamqthSesion = etiqueta(xml, "session_id");
+                    if (hamqthSesion.isEmpty()) { ultimoError = "HamQTH: usuario o contraseña incorrectos"; return null; }
+                }
+                String xml = get("https://www.hamqth.com/xml.php?id=" + URLEncoder.encode(hamqthSesion, "UTF-8") + "&callsign=" + URLEncoder.encode(call.trim(), "UTF-8") + "&prg=Bitacora26");
+                String error = etiqueta(xml, "error");
+                if (error.toLowerCase(java.util.Locale.ROOT).contains("session")) { hamqthSesion = null; continue; }
+                if (!error.isEmpty() || !xml.contains("<search")) return null;
+                String nombre = etiqueta(xml, "adr_name");
+                if (nombre.isEmpty()) nombre = etiqueta(xml, "nick");
+                String qth = etiqueta(xml, "qth");
+                if (qth.isEmpty()) qth = etiqueta(xml, "adr_city");
+                return new String[]{nombre, qth, etiqueta(xml, "grid")};
+            }
+        } catch (Exception e) { ultimoError = "sin conexión con HamQTH"; }
         return null;
     }
 

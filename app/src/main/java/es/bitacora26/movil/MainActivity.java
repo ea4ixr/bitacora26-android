@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.7";
+    static final String VERSION = "0.8";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -584,13 +584,17 @@ public class MainActivity extends Activity {
         final Runnable[] buscarQrz = new Runnable[1];
         buscarQrz[0] = () -> {
             String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
-            if (i.length() < 3 || cb || !qrz.configurado()) { verQrz.setVisibility(View.GONE); return; }   // en CB nunca QRZ.com
+            if (i.length() < 3 || cb) { verQrz.setVisibility(View.GONE); return; }   // en CB nunca QRZ.com
             boolean faltan = nombre.getText().length() == 0 || qth.getText().length() == 0 || grid.getText().length() == 0;
             fondo.execute(() -> {
                 String[] d = qrz.buscar(i);
                 ui.post(() -> {
                     if (!i.equals(ind.getText().toString().trim().toUpperCase(Locale.ROOT))) return;   // ya ha escrito otro
-                    if (d == null) { verQrz.setVisibility(View.GONE); return; }
+                    if (d == null) {
+                        verQrz.setVisibility(View.GONE);
+                        if (!qrz.ultimoError.isEmpty() && faltan) Toast.makeText(this, "No se ha buscado " + i + ": " + qrz.ultimoError, Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     qrzDe[0] = i;
                     verQrz.setText("Ver " + i + " en QRZ.com");
                     verQrz.setVisibility(View.VISIBLE);
@@ -1135,7 +1139,7 @@ public class MainActivity extends Activity {
         }
         List<String> act0 = servicios.activos();
         opcionMas("Servicios online", act0.isEmpty() ? "Llegan del PC al sincronizar (Mi Estación → Servicios online)"
-                : "Cada contacto sube solo a: " + String.join(", ", act0) + ". LoTW lo firma el PC.", () -> { });
+                : "Cada contacto sube solo a: " + String.join(", ", act0) + ". LoTW lo firma el PC.", this::verServicios);
         int ncb = db.tamListaCb();
         if (ncb > 0) opcionMas("Lista BANDA CIUDADANA: " + ncb + " indicativos", "Llega del PC: en CB pone solos el nombre y el QTH", () -> { });
         contenido.addView(rotulo("CLUSTER (ON AIR)"));
@@ -1204,6 +1208,29 @@ public class MainActivity extends Activity {
                         .setNegativeButton("Cancelar", null).show();
             });
         });
+    }
+
+    /** Lo que ha llegado del PC de cada servicio (sin enseñar contraseñas) y una prueba de la cuenta de QRZ.com. */
+    private void verServicios() {
+        String[][] lista = {{"QRZ.com (subir)", "QRZ_SUBIR_AUTO", "QRZ_API_KEY"}, {"eQSL", "EQSL_SUBIR_AUTO", "EQSL_USER"},
+                {"Club Log", "CLUBLOG_SUBIR_AUTO", "CLUBLOG_EMAIL"}, {"HRDLog", "HRDLOG_SUBIR_AUTO", "HRDLOG_USER"}, {"HamQTH", "HAMQTH_SUBIR_AUTO", "HAMQTH_USER"}};
+        StringBuilder t = new StringBuilder();
+        for (String[] l : lista) {
+            boolean activo = "1".equals(servicios.s(l[1]));
+            String cuenta = servicios.s(l[2]);
+            if (l[2].endsWith("API_KEY") && !cuenta.isEmpty()) cuenta = "clave API puesta";
+            t.append(l[0]).append(": ").append(activo ? "sube cada contacto" : "no sube").append(cuenta.isEmpty() ? " · sin cuenta" : " · " + cuenta).append("\n\n");
+        }
+        t.append("LoTW: lo firma y lo sube el PC con TQSL.\n\n");
+        String uq = qrz.usuario();
+        t.append("Buscar indicativos: ").append(uq.isEmpty() ? (servicios.s("HAMQTH_USER").isEmpty() ? "sin cuenta de QRZ.com ni de HamQTH" : "con HamQTH (" + servicios.s("HAMQTH_USER") + ")")
+                : "con QRZ.com (" + uq + ")").append(". Nunca en CB.\n\nSe cambian en el PC: Mi Estación → Servicios online. Llegan al móvil al sincronizar.");
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Servicios online").setMessage(t.toString()).setPositiveButton("Vale", null);
+        if (!uq.isEmpty()) b.setNeutralButton("Probar QRZ.com", (d, w) -> fondo.execute(() -> {
+            String e = qrz.probar();
+            ui.post(() -> Toast.makeText(this, e == null ? "QRZ.com: la cuenta " + uq + " funciona" : "QRZ.com: " + e, Toast.LENGTH_LONG).show());
+        }));
+        b.show();
     }
 
     private void olvidarPc(String eq) {
