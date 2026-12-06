@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.6";
+    static final String VERSION = "0.7";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -79,6 +79,9 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Nube nube;
     private Qrz qrz;
+    private Wifi wifi;
+    private Servicios servicios;
+    private final java.util.concurrent.ExecutorService hiloServicios = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ExecutorService fondo = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ExecutorService hiloCluster = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ExecutorService hiloMapa = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -107,6 +110,8 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("bitacora26", MODE_PRIVATE);
         nube = new Nube(prefs, db);
         qrz = new Qrz(prefs);
+        wifi = new Wifi(prefs, db, nube);
+        servicios = new Servicios(prefs);
         tipoSel = prefs.getString("tipo", "HF");
         bandaSel = prefs.getString("banda", "40m");
         if ("CB".equals(bandaSel)) { bandaSel = "40m"; tipoSel = "CB"; }
@@ -137,7 +142,6 @@ public class MainActivity extends Activity {
         vigilarRed();
         if (operador().isEmpty()) pedirIndicativo(true);
         mostrar("CONTACTO");
-        sincronizar(false);
         // Móviles conectados antes de esta versión: se leen sus cuentas de HF y CB y su locator
         if (nube.conectada() && prefs.getLong("perfilLeido", 0) == 0) fondo.execute(() -> { try { nube.leerPerfil(); } catch (Exception ignored) { } });
     }
@@ -168,13 +172,15 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         ui.removeCallbacks(latido);
+        ui.removeCallbacks(syncPeriodica);
     }
 
     @Override protected void onResume() {
         super.onResume();
         ui.removeCallbacks(latido);
         ui.post(latido);
-        if (nube != null && nube.conectada() && System.currentTimeMillis() - prefs.getLong("ultimaSync", 0) > 60_000) sincronizar(false);
+        ui.removeCallbacks(syncPeriodica);
+        ui.postDelayed(syncPeriodica, System.currentTimeMillis() - prefs.getLong("ultimaSync", 0) > 60_000 ? 500 : 300_000);
     }
 
     // ------------------------------------------------------------------ sin cobertura
@@ -208,26 +214,29 @@ public class MainActivity extends Activity {
         avisoRed.setVisibility(View.VISIBLE);
     }
 
-    /** Manda y recoge del buzón, en segundo plano. Con «avisar», dice el resultado aunque no haya nada. */
+    /** Se pone al día con el PC por el WiFi de casa (sin servidor). Con «avisar», dice el resultado aunque no haya nada. */
     void sincronizar(boolean avisar) {
         pintarAvisoRed();
-        if (!nube.conectada()) {
-            if (avisar) Toast.makeText(this, "Conecta antes tu cuenta de Bitácora 26 (Más → Sincronización)", Toast.LENGTH_LONG).show();
+        if (!wifi.emparejado()) {
+            if (avisar) Toast.makeText(this, "Empareja antes el móvil con tu PC: Más → Emparejar con el PC por WiFi", Toast.LENGTH_LONG).show();
             return;
         }
         if (!hayRed) {
-            if (avisar) Toast.makeText(this, "Sin conexión: se mandará al volver la cobertura", Toast.LENGTH_LONG).show();
+            if (avisar) Toast.makeText(this, "Sin conexión: se mandará al volver a estar en la red de casa", Toast.LENGTH_LONG).show();
             return;
         }
-        estadoSync = "Sincronizando…";
+        estadoSync = "Buscando el PC…";
         fondo.execute(() -> {
             String msg;
             boolean cambios = false;
             try {
-                int[] r = nube.sincronizar(operador());
-                cambios = r[1] > 0;
+                Wifi.Resultado r = wifi.sincronizar(operador());
                 String h = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date());
-                msg = "Sincronizado " + h + (r[0] > 0 ? " · enviados " + r[0] : "") + (r[1] > 0 ? " · recibidos " + r[1] : "");
+                if (r.pc == null) msg = "No encuentro el PC en esta red (" + h + "). ¿Está encendido con Bitácora 26 abierto?";
+                else {
+                    cambios = r.recibidos > 0;
+                    msg = "Sincronizado con " + r.pc + " " + h + (r.enviados > 0 ? " · enviados " + r.enviados : "") + (r.recibidos > 0 ? " · recibidos " + r.recibidos : "");
+                }
             } catch (Exception e) {
                 msg = "Sin sincronizar: " + e.getMessage();
             }
@@ -236,11 +245,19 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 estadoSync = fm;
                 pintarAvisoRed();
-                if (avisar) Toast.makeText(this, fm, Toast.LENGTH_SHORT).show();
+                if (avisar) Toast.makeText(this, fm, Toast.LENGTH_LONG).show();
                 if (refrescar && !"CONTACTO".equals(pantalla)) mostrar(pantalla);   // el formulario no se borra mientras se escribe
             });
         });
     }
+
+    /** Mientras la app está abierta, cada 5 minutos se pone al día con el PC (si está en la red). */
+    private final Runnable syncPeriodica = new Runnable() {
+        @Override public void run() {
+            sincronizar(false);
+            ui.postDelayed(this, 300_000);
+        }
+    };
 
     @Override public void onBackPressed() {
         if ("ACTIVIDADES".equals(pantalla) || "CONFIRMACIONES".equals(pantalla)) mostrar("MAS");
@@ -597,6 +614,7 @@ public class MainActivity extends Activity {
                 verQrz.setVisibility(View.GONE);
                 if (i.length() >= 3) {
                     String[] d = db.datosDe(i.toUpperCase(Locale.ROOT));   // primero los datos propios, como en el PC
+                    if (d == null && cb) { String[] l = db.datosCb(i.toUpperCase(Locale.ROOT)); if (l != null) d = new String[]{l[0], l[1], null}; }   // luego la lista BANDA CIUDADANA
                     if (d != null) {
                         if (nombre.getText().length() == 0 && d[0] != null) nombre.setText(d[0]);
                         if (qth.getText().length() == 0 && d[1] != null) qth.setText(d[1]);
@@ -668,8 +686,16 @@ public class MainActivity extends Activity {
             q.operador = operador();
             if (nomAct != null) { q.actividadNumeral = act; q.actividad = nomAct; }
             String uuid = db.guardar(q);
-            nube.encolarQso(q, uuid, operador());
-            sincronizar(false);
+            String op = operador();
+            hiloServicios.execute(() -> {
+                // Primero a los servicios online (con las cuentas del PC); luego a la cola del PC diciendo a cuáles ya ha ido
+                String[] sub = servicios.subir(q, prefs.getString("miLocator", "").isEmpty() ? prefs.getString("gridCuenta", "") : prefs.getString("miLocator", ""));
+                nube.encolarQso(q, uuid, op, sub[0]);
+                ui.post(() -> {
+                    if (!sub[1].isEmpty()) Toast.makeText(this, "No se ha podido subir " + q.indicativo + " a: " + sub[1] + ". Lo subirá el PC.", Toast.LENGTH_LONG).show();
+                    sincronizar(false);
+                });
+            });
             prefs.edit().putString("banda", bandaSel).putString("modo", modoSel).apply();
             Toast.makeText(this, "Guardado: " + i + " · " + q.hora + " UTC", Toast.LENGTH_SHORT).show();
             mostrar("CONTACTO");   // formulario limpio para el siguiente
@@ -1097,14 +1123,24 @@ public class MainActivity extends Activity {
 
     private void pantallaMas() {
         contenido.addView(titulo("Más"));
-        contenido.addView(rotulo("SINCRONIZACIÓN"));
-        if (nube.conectada()) {
-            int pend = db.numPendientes();
-            opcionMas("Sincronizar ahora con el PC", (estadoSync.isEmpty() ? "Conectado con tu cuenta" : estadoSync) + (pend > 0 ? " · " + pend + " sin enviar" : ""), () -> sincronizar(true));
-            opcionMas("Cuenta de Bitácora 26: " + nube.cuenta(), "Pulsa para desconectar este móvil", this::desconectarCuenta);
+        contenido.addView(rotulo("SINCRONIZACIÓN CON EL PC (WIFI DE CASA)"));
+        int pend = db.numPendientes();
+        if (wifi.emparejado()) {
+            opcionMas("Sincronizar ahora con el PC", (estadoSync.isEmpty() ? "Por el WiFi de casa, sin servidor" : estadoSync) + (pend > 0 ? " · " + pend + " sin enviar" : ""), () -> sincronizar(true));
+            java.util.Iterator<String> it = wifi.pcs().keys();
+            while (it.hasNext()) { String eq = it.next(); opcionMas("Emparejado con " + eq, "Pulsa para olvidar este PC", () -> olvidarPc(eq)); }
+            opcionMas("Emparejar con otro PC por WiFi", "Por ejemplo, el portátil del campo", this::emparejarWifi);
         } else {
-            opcionMas("Conectar mi cuenta de Bitácora 26", "Para tener aquí lo mismo que en el PC", this::conectarCuenta);
+            opcionMas("Emparejar con el PC por WiFi", "Una sola vez, con el código que sale en el PC" + (pend > 0 ? " · " + pend + " sin enviar" : ""), this::emparejarWifi);
         }
+        List<String> act0 = servicios.activos();
+        opcionMas("Servicios online", act0.isEmpty() ? "Llegan del PC al sincronizar (Mi Estación → Servicios online)"
+                : "Cada contacto sube solo a: " + String.join(", ", act0) + ". LoTW lo firma el PC.", () -> { });
+        int ncb = db.tamListaCb();
+        if (ncb > 0) opcionMas("Lista BANDA CIUDADANA: " + ncb + " indicativos", "Llega del PC: en CB pone solos el nombre y el QTH", () -> { });
+        contenido.addView(rotulo("CLUSTER (ON AIR)"));
+        if (nube.conectada()) opcionMas("Cuenta de Bitácora 26: " + nube.cuenta(), "Para salir en el Cluster con ON AIR · pulsa para desconectar", this::desconectarCuenta);
+        else opcionMas("Conectar mi cuenta de Bitácora 26", "Solo hace falta para salir en el Cluster con ON AIR", this::conectarCuenta);
         opcionMas("Confirmaciones", "LoTW, eQSL, QRZ.com y Bitácora 26 (llegan del PC)", () -> mostrar("CONFIRMACIONES"));
         opcionMas(qrz.configurado() ? "Cuenta de QRZ.com: " + prefs.getString("qrzUsuario", "") : "Cuenta de QRZ.com",
                 "Para rellenar nombre y QTH (nunca en CB)", this::cuentaQrz);
@@ -1129,6 +1165,52 @@ public class MainActivity extends Activity {
                         .setPositiveButton("Vale", null)
                         .setNeutralButton("Abrir la web", (x, y) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://bitacora26.es"))))
                         .show());
+    }
+
+    /** Emparejar con el PC: se busca en la red y se escribe el código que enseña el PC. */
+    private void emparejarWifi() {
+        if (!hayRed) { Toast.makeText(this, "Conéctate al WiFi de casa (el mismo que el PC)", Toast.LENGTH_LONG).show(); return; }
+        Toast.makeText(this, "Buscando el PC en la red…", Toast.LENGTH_SHORT).show();
+        fondo.execute(() -> {
+            List<String> vistos = Wifi.buscar();
+            ui.post(() -> {
+                EditText ip = campo("Dirección del PC (192.168.1.20)", false, 16);
+                ip.setFilters(new InputFilter[0]);
+                ip.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                if (!vistos.isEmpty()) ip.setText(vistos.get(0).substring(0, vistos.get(0).indexOf('|')));
+                EditText cod = campo("Código del PC (ABCD-EFGH)", false, 20);
+                TextView nota = texto((vistos.isEmpty()
+                        ? "No he encontrado el PC solo. Escribe la dirección que sale en la ventana del PC.\n\n"
+                        : "PC encontrado: " + vistos.get(0).substring(vistos.get(0).indexOf('|') + 1) + ".\n\n")
+                        + "En el PC: Sincronizar mis ordenadores → Móvil por WiFi. Escribe aquí el código que sale.", 12, Color.GRAY, false);
+                new AlertDialog.Builder(this).setTitle("Emparejar con el PC").setView(caja(nota, ip, cod))
+                        .setPositiveButton("Emparejar", (d, w) -> {
+                            String dir = ip.getText().toString().trim(), c = cod.getText().toString().trim();
+                            if (dir.isEmpty() || c.isEmpty()) return;
+                            Toast.makeText(this, "Emparejando…", Toast.LENGTH_SHORT).show();
+                            fondo.execute(() -> {
+                                try {
+                                    String eq = wifi.emparejar(dir, c);
+                                    ui.post(() -> {
+                                        Toast.makeText(this, "Emparejado con " + eq + ". Trayendo tu LOG…", Toast.LENGTH_LONG).show();
+                                        sincronizar(true);
+                                        mostrar("MAS");
+                                    });
+                                } catch (Exception e) {
+                                    ui.post(() -> Toast.makeText(this, "No se ha podido emparejar: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                                }
+                            });
+                        })
+                        .setNegativeButton("Cancelar", null).show();
+            });
+        });
+    }
+
+    private void olvidarPc(String eq) {
+        new AlertDialog.Builder(this).setTitle("Olvidar " + eq)
+                .setMessage("Este móvil dejará de sincronizar con " + eq + ". Tus contactos se quedan en el móvil.")
+                .setPositiveButton("Olvidar", (d, w) -> { wifi.olvidar(eq); mostrar("MAS"); })
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private void pedirLocator() {
@@ -1323,10 +1405,9 @@ public class MainActivity extends Activity {
                             String ind = nube.vincularCodigo(quien, c);
                             ui.post(() -> {
                                 if (!ind.isEmpty() && !ind.equals(operador())) prefs.edit().putString("operador", ind).apply();
-                                subirLoQueYaHabia();
                                 new AlertDialog.Builder(this).setTitle("Móvil conectado")
-                                        .setMessage("Listo. Abre Bitácora 26 en tu PC (o pulsa Sincronizar allí) para que te mande tu LOG. "
-                                                + "A partir de ahora, lo que apuntes aquí llegará al PC y al revés.")
+                                        .setMessage("Listo: ya puedes salir en el Cluster con ON AIR. "
+                                                + "Tus contactos van con el PC por el WiFi de casa (Más → Emparejar con el PC por WiFi).")
                                         .setPositiveButton("Vale", null).show();
                                 sincronizar(false);
                             });

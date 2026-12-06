@@ -19,7 +19,11 @@ final class Qrz {
 
     Qrz(SharedPreferences prefs) { this.prefs = prefs; }
 
-    boolean configurado() { return !prefs.getString("qrzUsuario", "").isEmpty() && !prefs.getString("qrzClave", "").isEmpty(); }
+    /** La cuenta de QRZ.com del PC (llega por el WiFi); si no, la que se haya escrito en el móvil. */
+    private String usuario() { String u = prefs.getString("qrzUsuario", ""); return u.isEmpty() ? new Servicios(prefs).s("QRZ_USER") : u; }
+    private String clave() { String c = prefs.getString("qrzClave", ""); return c.isEmpty() ? new Servicios(prefs).s("QRZ_PWD") : c; }
+
+    boolean configurado() { return !usuario().isEmpty() && !clave().isEmpty(); }
 
     /** {nombre, qth, grid} si el indicativo está en QRZ.com; null si no está (o no se ha podido consultar). Fuera del hilo de la pantalla. */
     String[] buscar(String call) {
@@ -27,8 +31,8 @@ final class Qrz {
         try {
             for (int intento = 0; intento < 2; intento++) {
                 if (sesion == null || sesion.isEmpty()) {
-                    String xml = get("https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(prefs.getString("qrzUsuario", ""), "UTF-8")
-                            + ";password=" + URLEncoder.encode(prefs.getString("qrzClave", ""), "UTF-8") + ";agent=Bitacora26-movil");
+                    String xml = get("https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuario(), "UTF-8")
+                            + ";password=" + URLEncoder.encode(clave(), "UTF-8") + ";agent=Bitacora26-movil");
                     sesion = etiqueta(xml, "Key");
                     if (sesion.isEmpty()) return null;
                 }
@@ -48,8 +52,8 @@ final class Qrz {
     String probar() {
         sesion = null;
         try {
-            String xml = get("https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(prefs.getString("qrzUsuario", ""), "UTF-8")
-                    + ";password=" + URLEncoder.encode(prefs.getString("qrzClave", ""), "UTF-8") + ";agent=Bitacora26-movil");
+            String xml = get("https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuario(), "UTF-8")
+                    + ";password=" + URLEncoder.encode(clave(), "UTF-8") + ";agent=Bitacora26-movil");
             sesion = etiqueta(xml, "Key");
             if (!sesion.isEmpty()) return null;
             String e = etiqueta(xml, "Error");

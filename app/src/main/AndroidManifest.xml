@@ -8,7 +8,8 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Bitácora 26"
-        android:theme="@style/Tema">
+        android:theme="@style/Tema"
+        android:networkSecurityConfig="@xml/red">
 
         <activity
             android:name=".MainActivity"

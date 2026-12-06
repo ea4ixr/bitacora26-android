@@ -35,14 +35,14 @@ final class Db extends SQLiteOpenHelper {
         int contactos;
     }
 
-    Db(Context c) { super(c, "bitacora26_movil.db", null, 3); }
+    Db(Context c) { super(c, "bitacora26_movil.db", null, 4); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE qsos (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, indicativo TEXT, fecha TEXT, hora TEXT, "
                 + "banda TEXT, modo TEXT, rst_s TEXT, rst_r TEXT, nombre TEXT, qth TEXT, grid TEXT, comentario TEXT, "
                 + "actividad_numeral INTEGER DEFAULT 0, actividad TEXT DEFAULT '', operador TEXT, creado INTEGER)");
         db.execSQL("CREATE TABLE actividades (numeral INTEGER PRIMARY KEY, nombre TEXT, uuid TEXT, creado INTEGER)");
-        onUpgrade(db, 1, 3);
+        onUpgrade(db, 1, 4);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) {
@@ -58,6 +58,11 @@ final class Db extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE qsos ADD COLUMN qsl INTEGER DEFAULT 0");
             db.execSQL("ALTER TABLE qsos ADD COLUMN conf TEXT DEFAULT ''");
             db.execSQL("CREATE TABLE IF NOT EXISTS geo_cache (clave TEXT PRIMARY KEY, lat REAL, lon REAL, encontrado INTEGER)");
+        }
+        if (antes < 4) {
+            // La lista BANDA CIUDADANA del PC (llega por el WiFi): nombre y QTH de cada indicativo CB
+            db.execSQL("CREATE TABLE IF NOT EXISTS lista_cb (indicativo TEXT, nombre TEXT, qth TEXT)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS lista_cb_ind ON lista_cb (indicativo)");
         }
     }
 
@@ -177,6 +182,39 @@ final class Db extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT nombre, qth, grid FROM qsos WHERE indicativo = ? AND "
                 + "(COALESCE(nombre,'') <> '' OR COALESCE(qth,'') <> '') ORDER BY id DESC LIMIT 1", new String[]{indicativo})) {
             if (c.moveToFirst()) return new String[]{c.getString(0), c.getString(1), c.getString(2)};
+        }
+        return null;
+    }
+
+    /** Cambia la lista BANDA CIUDADANA por la que manda el PC: [[indicativo, nombre, qth], ...]. */
+    void guardarListaCb(org.json.JSONArray l) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("lista_cb", null, null);
+            for (int i = 0; i < l.length(); i++) {
+                org.json.JSONArray f = l.optJSONArray(i);
+                if (f == null) continue;
+                ContentValues v = new ContentValues();
+                v.put("indicativo", f.optString(0, "").toUpperCase(java.util.Locale.ROOT));
+                v.put("nombre", f.optString(1, ""));
+                v.put("qth", f.optString(2, ""));
+                db.insert("lista_cb", null, v);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    int tamListaCb() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM lista_cb", null)) { return c.moveToFirst() ? c.getInt(0) : 0; }
+    }
+
+    /** Nombre y QTH de un indicativo de la lista BANDA CIUDADANA, o null. */
+    String[] datosCb(String indicativo) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT nombre, qth FROM lista_cb WHERE indicativo = ? LIMIT 1", new String[]{indicativo})) {
+            if (c.moveToFirst()) return new String[]{c.getString(0), c.getString(1)};
         }
         return null;
     }

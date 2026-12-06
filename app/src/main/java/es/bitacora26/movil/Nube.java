@@ -257,8 +257,10 @@ final class Nube {
     }
 
     /** Apunta para mandar al PC un contacto nuevo (o borrado, con q.indicativo == null). */
-    void encolarQso(Db.Qso q, String uuid, String op) {
-        if (!conectada()) return;
+    void encolarQso(Db.Qso q, String uuid, String op) { encolarQso(q, uuid, op, ""); }
+
+    /** subm: servicios a los que ya lo ha subido este móvil (el PC solo tiene que subirlo a LoTW). Va siempre a la cola del PC. */
+    void encolarQso(Db.Qso q, String uuid, String op, String subm) {
         try {
             String datos = null;
             if (q != null) {
@@ -268,6 +270,7 @@ final class Nube {
                 m.put("qth", nz(q.qth)); m.put("grid", nz(q.grid)); m.put("puntos", ""); m.put("num", ""); m.put("est", op);
                 m.put("act", nz(db.uuidActividad(q.actividadNumeral))); m.put("sub", "0");
                 if (q.comentario != null && !q.comentario.isEmpty()) m.put("com", q.comentario);
+                if (subm != null && !subm.isEmpty()) m.put("subm", subm);
                 datos = codificar(m);
             }
             db.encolar(linea("QSO", uuid, datos, op));
@@ -275,7 +278,6 @@ final class Nube {
     }
 
     void encolarActividad(String uuid, String nombre, String op) {
-        if (!conectada()) return;
         try {
             String datos = null;
             if (nombre != null) {

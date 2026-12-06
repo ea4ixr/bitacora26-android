@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Con el PC de casa se habla por http (red local): lo que viaja va cifrado por la app (AES-GCM) con la clave del emparejamiento. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
