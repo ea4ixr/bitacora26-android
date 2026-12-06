@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.3";
+    static final String VERSION = "0.4";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -511,6 +511,7 @@ public class MainActivity extends Activity {
         txtPais.addView(pais);
         txtPais.addView(sub);
         tarjPais.addView(txtPais, new LinearLayout.LayoutParams(0, -2, 1));
+        tarjPais.setVisibility(View.GONE);   // sale al escribir el indicativo
         contenido.addView(tarjPais, separado(10));
 
         EditText nombre = campo("Nombre", false, 16), qth = campo("QTH (ciudad)", false, 16), grid = campo("Locator (si lo sabes)", false, 15);
@@ -535,7 +536,8 @@ public class MainActivity extends Activity {
             Bitmap bm = p == null ? null : Paises.bandera(this, p[0]);
             bandera.setImageBitmap(bm);
             bandera.setVisibility(bm == null ? View.GONE : View.VISIBLE);
-            if (i.length() < 3) { sub.setText("Escribe o dicta el indicativo"); sub.setTextColor(GRIS); return; }
+            tarjPais.setVisibility(i.length() < 2 ? View.GONE : View.VISIBLE);
+            if (i.length() < 3) { sub.setText(""); sub.setTextColor(GRIS); return; }
             String ya = db.yaTrabajado(i.toUpperCase(Locale.ROOT));
             int n = db.contar("indicativo = ?", i.toUpperCase(Locale.ROOT));
             StringBuilder s = new StringBuilder();
@@ -939,6 +941,7 @@ public class MainActivity extends Activity {
                     m.setPosition(new GeoPoint(fp[0], fp[1]));
                     m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
                     m.setTitle(q.indicativo);
+                    if (casa != null) m.setSnippet(String.format(Locale.ROOT, "%,d km", Geo.km(casa, fp)).replace(',', ' '));   // debajo del indicativo
                     boolean el = q.uuid.equals(qsoElegido);
                     m.setIcon(punto(el ? AZUL : (q.confirmado() ? NARANJA : GRIS), el ? 18 : 11, false));
                     m.setOnMarkerClickListener((mk, mv) -> { elegirEnMapa(q, false); return true; });
