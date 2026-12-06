@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.8";
+    static final String VERSION = "0.9";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -1142,12 +1142,10 @@ public class MainActivity extends Activity {
                 : "Cada contacto sube solo a: " + String.join(", ", act0) + ". LoTW lo firma el PC.", this::verServicios);
         int ncb = db.tamListaCb();
         if (ncb > 0) opcionMas("Lista BANDA CIUDADANA: " + ncb + " indicativos", "Llega del PC: en CB pone solos el nombre y el QTH", () -> { });
+        opcionMas("Confirmaciones", "LoTW, eQSL, QRZ.com y Bitácora 26 (llegan del PC)", () -> mostrar("CONFIRMACIONES"));
         contenido.addView(rotulo("CLUSTER (ON AIR)"));
         if (nube.conectada()) opcionMas("Cuenta de Bitácora 26: " + nube.cuenta(), "Para salir en el Cluster con ON AIR · pulsa para desconectar", this::desconectarCuenta);
         else opcionMas("Conectar mi cuenta de Bitácora 26", "Solo hace falta para salir en el Cluster con ON AIR", this::conectarCuenta);
-        opcionMas("Confirmaciones", "LoTW, eQSL, QRZ.com y Bitácora 26 (llegan del PC)", () -> mostrar("CONFIRMACIONES"));
-        opcionMas(qrz.configurado() ? "Cuenta de QRZ.com: " + prefs.getString("qrzUsuario", "") : "Cuenta de QRZ.com",
-                "Para rellenar nombre y QTH (nunca en CB)", this::cuentaQrz);
 
         contenido.addView(rotulo("MI LOG"));
         int act = prefs.getInt("actividad", 0);
