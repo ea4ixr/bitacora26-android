@@ -689,10 +689,10 @@ public class MainActivity extends Activity {
             String op = operador();
             hiloServicios.execute(() -> {
                 // Primero a los servicios online (con las cuentas del PC); luego a la cola del PC diciendo a cuáles ya ha ido
-                String[] sub = servicios.subir(q, prefs.getString("miLocator", "").isEmpty() ? prefs.getString("gridCuenta", "") : prefs.getString("miLocator", ""));
-                nube.encolarQso(q, uuid, op, sub[0]);
+                String[] subida = servicios.subir(q, prefs.getString("miLocator", "").isEmpty() ? prefs.getString("gridCuenta", "") : prefs.getString("miLocator", ""));
+                nube.encolarQso(q, uuid, op, subida[0]);
                 ui.post(() -> {
-                    if (!sub[1].isEmpty()) Toast.makeText(this, "No se ha podido subir " + q.indicativo + " a: " + sub[1] + ". Lo subirá el PC.", Toast.LENGTH_LONG).show();
+                    if (!subida[1].isEmpty()) Toast.makeText(this, "No se ha podido subir " + q.indicativo + " a: " + subida[1] + ". Lo subirá el PC.", Toast.LENGTH_LONG).show();
                     sincronizar(false);
                 });
             });
