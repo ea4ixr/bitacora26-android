@@ -131,7 +131,11 @@ final class Nube {
     }
 
     private JSONObject firmado(String accion, JSONObject datos) throws Exception {
-        String ind = cuenta();
+        return firmado(cuenta(), accion, datos);
+    }
+
+    /** Petición firmada con la llave del móvil en nombre de una de las cuentas de la persona (la de HF o la de CB). */
+    JSONObject firmado(String ind, String accion, JSONObject datos) throws Exception {
         long t = t();
         String d = datos.toString();
         JSONObject p = new JSONObject();
@@ -177,8 +181,48 @@ final class Nube {
         String ind = per.optString("hf", "");
         if (id.isEmpty()) { id = per.optString("cb_id", ""); ind = per.optString("cb", ""); }
         prefs.edit().putString("cuenta", id).apply();
+        guardarPerfil(per);
         firmado("buzon_pedir_completo", new JSONObject());
         return ind.toUpperCase();
+    }
+
+    /** Cuentas de HF y de CB y mi locator, tal como están en la ficha de la cuenta. */
+    void guardarPerfil(JSONObject per) {
+        prefs.edit().putString("cuentaHf", per.optString("hf_id", "")).putString("cuentaCb", per.optString("cb_id", ""))
+                .putString("indHf", per.optString("hf", "").toUpperCase()).putString("indCb", per.optString("cb", "").toUpperCase())
+                .putString("gridCuenta", per.optString("grid", "").toUpperCase()).putLong("perfilLeido", System.currentTimeMillis()).apply();
+    }
+
+    /** Vuelve a leer la ficha de la cuenta (para los móviles conectados antes de esta versión). */
+    void leerPerfil() throws Exception {
+        if (!conectada()) return;
+        JSONObject r = firmado("perfil", new JSONObject());
+        if (r.getInt("_codigo") == 200) guardarPerfil(r);
+    }
+
+    /** La cuenta con la que sale en el Cluster: en CB la de CB (si la tiene); si no, la de HF. */
+    String cuentaPara(String banda) {
+        String cb = prefs.getString("cuentaCb", ""), hf = prefs.getString("cuentaHf", "");
+        if ("CB".equals(banda) && !cb.isEmpty()) return cb;
+        if (!"CB".equals(banda) && !hf.isEmpty()) return hf;
+        return cuenta();
+    }
+
+    /** ON AIR: avisa al Cluster de Bitácora 26 (igual que el PC; hay que repetirlo cada minuto). Devuelve null o el error. */
+    String onAir(String cuenta, String op, String banda, String modo, String pais) {
+        try {
+            JSONObject d = new JSONObject();
+            d.put("op", op); d.put("tx", 0); d.put("rx", 0); d.put("banda", banda); d.put("modo", modo);
+            d.put("pais", pais == null ? "" : pais); d.put("info", ""); d.put("operador", op);
+            JSONObject r = firmado(cuenta, "cluster_on", d);
+            return r.getInt("_codigo") == 200 ? null : error(r);
+        } catch (Exception e) {
+            return "No hay conexión con bitacora26.es";
+        }
+    }
+
+    void offAir(String cuenta) {
+        try { firmado(cuenta, "cluster_off", new JSONObject()); } catch (Exception ignored) { }
     }
 
     void desconectar() { prefs.edit().remove("cuenta").apply(); }

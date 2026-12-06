@@ -22,6 +22,11 @@ final class Db extends SQLiteOpenHelper {
         long id;
         String uuid, indicativo, fecha, hora, banda, modo, rstS, rstR, nombre, qth, grid, comentario, actividad, operador;
         int actividadNumeral;
+        // Confirmaciones que llegan del PC. Bits (los mismos que el PC): 1 = mandé mi QSL, 2 = me llegó su QSL (Bitácora 26),
+        // 4 = eQSL, 8 = LoTW, 16 = QRZ.com, 32 = QSL en la carpeta. conf = con quién está confirmado en Bitácora 26.
+        int qsl;
+        String conf;
+        boolean confirmado() { return (qsl & (2 | 4 | 8 | 16 | 32)) != 0 || (conf != null && !conf.isEmpty()); }
     }
 
     static final class Actividad {
@@ -30,14 +35,14 @@ final class Db extends SQLiteOpenHelper {
         int contactos;
     }
 
-    Db(Context c) { super(c, "bitacora26_movil.db", null, 2); }
+    Db(Context c) { super(c, "bitacora26_movil.db", null, 3); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE qsos (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, indicativo TEXT, fecha TEXT, hora TEXT, "
                 + "banda TEXT, modo TEXT, rst_s TEXT, rst_r TEXT, nombre TEXT, qth TEXT, grid TEXT, comentario TEXT, "
                 + "actividad_numeral INTEGER DEFAULT 0, actividad TEXT DEFAULT '', operador TEXT, creado INTEGER)");
         db.execSQL("CREATE TABLE actividades (numeral INTEGER PRIMARY KEY, nombre TEXT, uuid TEXT, creado INTEGER)");
-        onUpgrade(db, 1, 2);
+        onUpgrade(db, 1, 3);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) {
@@ -48,6 +53,11 @@ final class Db extends SQLiteOpenHelper {
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS qsos_uuid ON qsos (uuid)");
             db.execSQL("UPDATE qsos SET act_uuid = COALESCE((SELECT a.uuid FROM actividades a WHERE a.numeral = qsos.actividad_numeral), '') "
                     + "WHERE actividad_numeral > 0");
+        }
+        if (antes < 3) {
+            db.execSQL("ALTER TABLE qsos ADD COLUMN qsl INTEGER DEFAULT 0");
+            db.execSQL("ALTER TABLE qsos ADD COLUMN conf TEXT DEFAULT ''");
+            db.execSQL("CREATE TABLE IF NOT EXISTS geo_cache (clave TEXT PRIMARY KEY, lat REAL, lon REAL, encontrado INTEGER)");
         }
     }
 
@@ -82,7 +92,7 @@ final class Db extends SQLiteOpenHelper {
     void borrar(long id) { getWritableDatabase().delete("qsos", "id = ?", new String[]{String.valueOf(id)}); }
 
     private static final String CAMPOS = "id, uuid, indicativo, fecha, hora, banda, modo, rst_s, rst_r, nombre, qth, grid, "
-            + "comentario, actividad_numeral, actividad, operador";
+            + "comentario, actividad_numeral, actividad, operador, COALESCE(qsl,0), COALESCE(conf,'')";
     // Los más recientes primero: por fecha y hora (UTC), para que lo que llega del PC salga en su sitio
     private static final String ORDEN = " ORDER BY substr(fecha,7,4) DESC, substr(fecha,4,2) DESC, substr(fecha,1,2) DESC, hora DESC, id DESC";
 
@@ -102,6 +112,33 @@ final class Db extends SQLiteOpenHelper {
         return r;
     }
 
+    /** Mi LOG: banda TODOS/HF/CB, periodo HOY/ACT (actividad en uso)/TODO, y texto en indicativo, nombre o QTH. */
+    List<Qso> buscarLog(String banda, String periodo, String texto, int actividad, String hoyUtc, int limite) {
+        StringBuilder w = new StringBuilder("1=1");
+        List<String> a = new ArrayList<>();
+        if ("CB".equals(banda)) w.append(" AND banda = 'CB'");
+        else if ("HF".equals(banda)) w.append(" AND COALESCE(banda,'') <> 'CB'");
+        if ("HOY".equals(periodo)) { w.append(" AND fecha = ?"); a.add(hoyUtc); }
+        else if ("ACT".equals(periodo)) { w.append(" AND actividad_numeral = ?"); a.add(String.valueOf(actividad)); }
+        if (texto != null && !texto.trim().isEmpty()) {
+            String t = "%" + texto.trim().toUpperCase(java.util.Locale.ROOT) + "%";
+            w.append(" AND (indicativo LIKE ? OR nombre LIKE ? OR qth LIKE ?)");
+            a.add(t); a.add(t); a.add(t);
+        }
+        List<Qso> r = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT " + CAMPOS + " FROM qsos WHERE " + w + ORDEN + " LIMIT " + limite, a.toArray(new String[0]))) {
+            while (c.moveToNext()) r.add(leer(c));
+        }
+        return r;
+    }
+
+    /** Resumen de confirmaciones: {confirmados, LoTW, eQSL, QRZ.com, Bitácora 26} según lo que manda el PC. */
+    int[] resumenConfirmaciones() {
+        return new int[]{contar("(COALESCE(qsl,0) & 62) <> 0 OR COALESCE(conf,'') <> ''"), contar("(COALESCE(qsl,0) & 8) <> 0"),
+                contar("(COALESCE(qsl,0) & 4) <> 0"), contar("(COALESCE(qsl,0) & 16) <> 0"),
+                contar("(COALESCE(qsl,0) & 34) <> 0 OR COALESCE(conf,'') <> ''")};
+    }
+
     List<Qso> todos() {
         List<Qso> r = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT " + CAMPOS + " FROM qsos" + ORDEN, null)) {
@@ -116,7 +153,7 @@ final class Db extends SQLiteOpenHelper {
         q.id = c.getLong(0); q.uuid = c.getString(1); q.indicativo = c.getString(2); q.fecha = c.getString(3); q.hora = c.getString(4);
         q.banda = c.getString(5); q.modo = c.getString(6); q.rstS = c.getString(7); q.rstR = c.getString(8); q.nombre = c.getString(9);
         q.qth = c.getString(10); q.grid = c.getString(11); q.comentario = c.getString(12); q.actividadNumeral = c.getInt(13);
-        q.actividad = c.getString(14); q.operador = c.getString(15);
+        q.actividad = c.getString(14); q.operador = c.getString(15); q.qsl = c.getInt(16); q.conf = c.getString(17);
         return q;
     }
 
@@ -273,7 +310,13 @@ final class Db extends SQLiteOpenHelper {
             db.delete("qsos", "uuid = ?", new String[]{uuid});
             return fLocal >= 0;
         }
-        if (fLocal > f) return false;   // aquí hay algo más nuevo
+        int qslLlega = (int) largo(x.getOrDefault("qsl", "0"));
+        String confLlega = x.getOrDefault("conf", "");
+        if (fLocal >= 0 && qslLlega != 0)   // las confirmaciones solo se suman, nunca se quitan (como en el PC)
+            db.execSQL("UPDATE qsos SET qsl = COALESCE(qsl,0) | ? WHERE uuid = ?", new Object[]{qslLlega, uuid});
+        if (fLocal >= 0 && !confLlega.isEmpty())   // con quién está confirmado: solo si aquí aún no se sabe
+            db.execSQL("UPDATE qsos SET conf = ? WHERE uuid = ? AND COALESCE(conf,'') = ''", new Object[]{confLlega, uuid});
+        if (fLocal > f) return qslLlega != 0 || !confLlega.isEmpty();   // aquí hay algo más nuevo
         ContentValues v = new ContentValues();
         v.put("indicativo", x.getOrDefault("ind", "").toUpperCase());
         v.put("fecha", x.getOrDefault("fecha", ""));
@@ -299,6 +342,7 @@ final class Db extends SQLiteOpenHelper {
         v.put("actividad", nombreAct);
         v.put("operador", x.getOrDefault("est", ""));
         v.put("f", f);
+        if (fLocal < 0) { v.put("qsl", qslLlega); v.put("conf", confLlega); }
         if (fLocal >= 0) db.update("qsos", v, "uuid = ?", new String[]{uuid});
         else {
             v.put("uuid", uuid);

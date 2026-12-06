@@ -2,13 +2,21 @@ package es.bitacora26.movil;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -18,6 +26,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -25,46 +35,71 @@ import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
+import org.osmdroid.config.Configuration;
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.overlay.Marker;
+import org.osmdroid.views.overlay.TilesOverlay;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 
 /**
- * Bitácora 26 móvil: LOG de bolsillo. Cuatro pantallas (Inicio, Contacto, LOG, Actividades) y una barra abajo.
- * Reglas del PC: hora guardada en UTC, indicativos en mayúsculas, RST solo números, operador en cada contacto.
+ * Bitácora 26 móvil. Cinco pestañas abajo (Contacto, Mi LOG, En el aire, Radioclub, Más), como en la propuesta.
+ * Reglas del PC: hora guardada en UTC, indicativos en mayúsculas, RST solo números, operador en cada contacto,
+ * en CB nunca se consulta QRZ.com, y primero los datos propios.
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.2";
+    static final String VERSION = "0.3";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
             CAMPO = Color.rgb(14, 24, 40), TEXTO = Color.rgb(232, 238, 247), GRIS = Color.rgb(159, 176, 200),
-            NARANJA = Color.rgb(255, 176, 46), VERDE = Color.rgb(61, 220, 106), OSCURO = Color.rgb(26, 19, 0);
+            NARANJA = Color.rgb(255, 176, 46), VERDE = Color.rgb(61, 220, 106), OSCURO = Color.rgb(26, 19, 0),
+            AZUL = Color.rgb(124, 196, 255), ROJO = Color.rgb(255, 90, 79);
 
-    static final String[] BANDAS = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "CB", "6m", "2m", "70cm"};
-    static final String[] MODOS = {"SSB", "LSB", "USB", "AM", "FM", "CW", "FT8", "FT4"};
+    static final String[] BANDAS_HF = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm"};
+    static final String[] MODOS_HF = {"SSB", "LSB", "USB", "AM", "FM", "CW", "FT8", "FT4"};
+    static final String[] MODOS_CB = {"AM", "FM", "USB", "LSB"};
+    private static final int PEDIR_VOZ = 26;
 
     private Db db;
     private SharedPreferences prefs;
     private Nube nube;
     private Qrz qrz;
     private final java.util.concurrent.ExecutorService fondo = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService hiloCluster = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService hiloMapa = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private volatile String estadoSync = "";
     private LinearLayout contenido, barra;
-    private String pantalla = "INICIO";
+    private FrameLayout marco;
+    private TextView avisoRed;
+    private String pantalla = "CONTACTO";
+    private volatile boolean hayRed = true;
 
     // Estado del formulario de contacto
-    private String bandaSel, modoSel;
-    // Estado de la lista del LOG
-    private String filtroLog = "TODOS", buscaLog = "";
+    private String bandaSel, modoSel, tipoSel;   // tipoSel: HF o CB
+    private EditText campoIndicativo;            // para poner lo dictado por voz
+    // Estado de Mi LOG
+    private String filtroBanda = "TODOS", filtroPeriodo = "HOY", buscaLog = "";
+    private boolean filtrosAbiertos = false;
+    private String qsoElegido = null;
+    // ON AIR
+    private boolean onAir = false;
+    private String cuentaOnAir = "";
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -72,29 +107,44 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("bitacora26", MODE_PRIVATE);
         nube = new Nube(prefs, db);
         qrz = new Qrz(prefs);
+        tipoSel = prefs.getString("tipo", "HF");
         bandaSel = prefs.getString("banda", "40m");
+        if ("CB".equals(bandaSel)) { bandaSel = "40m"; tipoSel = "CB"; }
         modoSel = prefs.getString("modo", "SSB");
+
+        // Mapa (OpenStreetMap): su caché va en la carpeta de la app; no pide permisos de almacenamiento
+        Configuration.getInstance().setUserAgentValue("Bitacora26-movil/" + VERSION);
+        Configuration.getInstance().setOsmdroidBasePath(new File(getCacheDir(), "osmdroid"));
+        Configuration.getInstance().setOsmdroidTileCache(new File(getCacheDir(), "osmdroid/tiles"));
 
         LinearLayout raiz = new LinearLayout(this);
         raiz.setOrientation(LinearLayout.VERTICAL);
         raiz.setBackgroundColor(FONDO);
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        contenido = new LinearLayout(this);
-        contenido.setOrientation(LinearLayout.VERTICAL);
-        contenido.setPadding(dp(18), dp(18), dp(18), dp(18));
-        sv.addView(contenido);
-        raiz.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        avisoRed = texto("", 13, OSCURO, true);
+        avisoRed.setBackgroundColor(NARANJA);
+        avisoRed.setPadding(dp(14), dp(8), dp(14), dp(8));
+        avisoRed.setVisibility(View.GONE);
+        raiz.addView(avisoRed, new LinearLayout.LayoutParams(-1, -2));
+        marco = new FrameLayout(this);
+        raiz.addView(marco, new LinearLayout.LayoutParams(-1, 0, 1));
         barra = new LinearLayout(this);
         barra.setOrientation(LinearLayout.HORIZONTAL);
         barra.setBackgroundColor(Color.rgb(14, 24, 40));
-        barra.setPadding(dp(4), dp(6), dp(4), dp(6));
+        barra.setPadding(dp(2), dp(4), dp(2), dp(6));
         raiz.addView(barra, new LinearLayout.LayoutParams(-1, -2));
         setContentView(raiz);
 
+        vigilarRed();
         if (operador().isEmpty()) pedirIndicativo(true);
-        mostrar("INICIO");
+        mostrar("CONTACTO");
         sincronizar(false);
+        // Móviles conectados antes de esta versión: se leen sus cuentas de HF y CB y su locator
+        if (nube.conectada() && prefs.getLong("perfilLeido", 0) == 0) fondo.execute(() -> { try { nube.leerPerfil(); } catch (Exception ignored) { } });
+    }
+
+    @Override protected void onDestroy() {
+        if (onAir) { String c = cuentaOnAir; hiloCluster.execute(() -> nube.offAir(c)); }
+        super.onDestroy();
     }
 
     /** Recuento anónimo de programas abiertos: mientras la app está en pantalla, cada 4 minutos "sigo abierta". */
@@ -127,10 +177,46 @@ public class MainActivity extends Activity {
         if (nube != null && nube.conectada() && System.currentTimeMillis() - prefs.getLong("ultimaSync", 0) > 60_000) sincronizar(false);
     }
 
+    // ------------------------------------------------------------------ sin cobertura
+
+    /** Avisa arriba cuando no hay conexión y sincroniza en cuanto vuelve. */
+    private void vigilarRed() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        try {
+            Network n = cm.getActiveNetwork();
+            NetworkCapabilities nc = n == null ? null : cm.getNetworkCapabilities(n);
+            hayRed = nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network network) {
+                    hayRed = true;
+                    ui.post(() -> { pintarAvisoRed(); sincronizar(false); });
+                }
+                @Override public void onLost(Network network) {
+                    hayRed = false;
+                    ui.post(MainActivity.this::pintarAvisoRed);
+                }
+            });
+        } catch (Exception ignored) { }
+        pintarAvisoRed();
+    }
+
+    private void pintarAvisoRed() {
+        if (hayRed) { avisoRed.setVisibility(View.GONE); return; }
+        int pend = db.numPendientes();
+        avisoRed.setText("Sin conexión: puedes seguir apuntando, se guarda en el móvil"
+                + (pend > 0 ? " · " + pend + " esperando" : "") + ". Se mandará solo al volver la cobertura.");
+        avisoRed.setVisibility(View.VISIBLE);
+    }
+
     /** Manda y recoge del buzón, en segundo plano. Con «avisar», dice el resultado aunque no haya nada. */
     void sincronizar(boolean avisar) {
+        pintarAvisoRed();
         if (!nube.conectada()) {
-            if (avisar) Toast.makeText(this, "Conecta antes tu cuenta de Bitácora 26 (Ajustes)", Toast.LENGTH_LONG).show();
+            if (avisar) Toast.makeText(this, "Conecta antes tu cuenta de Bitácora 26 (Más → Sincronización)", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!hayRed) {
+            if (avisar) Toast.makeText(this, "Sin conexión: se mandará al volver la cobertura", Toast.LENGTH_LONG).show();
             return;
         }
         estadoSync = "Sincronizando…";
@@ -149,18 +235,21 @@ public class MainActivity extends Activity {
             boolean refrescar = cambios;
             ui.post(() -> {
                 estadoSync = fm;
+                pintarAvisoRed();
                 if (avisar) Toast.makeText(this, fm, Toast.LENGTH_SHORT).show();
-                if (refrescar || "INICIO".equals(pantalla)) mostrar(pantalla);
+                if (refrescar && !"CONTACTO".equals(pantalla)) mostrar(pantalla);   // el formulario no se borra mientras se escribe
             });
         });
     }
 
     @Override public void onBackPressed() {
-        if (!"INICIO".equals(pantalla)) mostrar("INICIO");
+        if ("ACTIVIDADES".equals(pantalla) || "CONFIRMACIONES".equals(pantalla)) mostrar("MAS");
+        else if (!"CONTACTO".equals(pantalla)) mostrar("CONTACTO");
         else super.onBackPressed();
     }
 
     // ------------------------------------------------------------------ utilidades
+
 
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -280,149 +369,202 @@ public class MainActivity extends Activity {
         return todo;
     }
 
-    // ------------------------------------------------------------------ navegación
+    /** Pantalla con desplazamiento normal (todas menos Mi LOG, que lleva el mapa fijo). */
+    private void pantallaConScroll() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        contenido = new LinearLayout(this);
+        contenido.setOrientation(LinearLayout.VERTICAL);
+        contenido.setPadding(dp(16), dp(14), dp(16), dp(18));
+        sv.addView(contenido);
+        marco.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private TextView titulo(String t) {
+        TextView v = texto(t, 22, NARANJA, true);
+        v.setPadding(0, 0, 0, dp(6));
+        return v;
+    }
+
+    // ------------------------------------------------------------------ navegación: 5 pestañas
 
     void mostrar(String p) {
         pantalla = p;
-        contenido.removeAllViews();
-        switch (p) {
-            case "CONTACTO": pantallaContacto(); break;
-            case "LOG": pantallaLog(); break;
-            case "ACTIVIDADES": pantallaActividades(); break;
-            default: pantallaInicio();
+        marco.removeAllViews();
+        mapa = null;
+        if ("LOG".equals(p)) pantallaLog();
+        else {
+            pantallaConScroll();
+            switch (p) {
+                case "AIRE": pantallaAire(); break;
+                case "RADIOCLUB": pantallaRadioclub(); break;
+                case "MAS": pantallaMas(); break;
+                case "ACTIVIDADES": pantallaActividades(); break;
+                case "CONFIRMACIONES": pantallaConfirmaciones(); break;
+                default: pantallaContacto();
+            }
         }
         pintarBarra();
     }
 
-    private void pintarBarra() {
-        barra.removeAllViews();
-        String[][] items = {{"INICIO", "Inicio"}, {"CONTACTO", "Contacto"}, {"LOG", "LOG"}, {"ACTIVIDADES", "Actividades"}};
-        for (String[] it : items) {
-            TextView t = texto(it[1], 13, it[0].equals(pantalla) ? NARANJA : GRIS, it[0].equals(pantalla));
-            t.setGravity(Gravity.CENTER);
-            t.setMinHeight(dp(48));
-            t.setOnClickListener(v -> mostrar(it[0]));
-            barra.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        }
+    private String pestanaDe(String p) {
+        if ("ACTIVIDADES".equals(p) || "CONFIRMACIONES".equals(p)) return "MAS";
+        return p;
     }
 
-    // ------------------------------------------------------------------ INICIO
-
-    private void pantallaInicio() {
-        LinearLayout cab = new LinearLayout(this);
-        cab.setOrientation(LinearLayout.HORIZONTAL);
-        cab.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout nom = new LinearLayout(this);
-        nom.setOrientation(LinearLayout.VERTICAL);
-        nom.addView(texto("Bitácora 26", 13, GRIS, false));
-        nom.addView(texto(operador().isEmpty() ? "SIN INDICATIVO" : operador(), 26, TEXTO, true));
-        cab.addView(nom, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView ajustes = texto("Ajustes", 14, NARANJA, true);
-        ajustes.setPadding(dp(12), dp(12), dp(4), dp(12));
-        ajustes.setOnClickListener(v -> ajustes());
-        cab.addView(ajustes);
-        contenido.addView(cab);
-
-        Button apuntar = boton("+  Apuntar contacto", NARANJA, OSCURO);
-        apuntar.setTextSize(18);
-        apuntar.setOnClickListener(v -> mostrar("CONTACTO"));
-        contenido.addView(apuntar, separado(16));
-
-        String hoy = ahoraUtc("dd/MM/yyyy");
-        LinearLayout cifras = new LinearLayout(this);
-        cifras.setOrientation(LinearLayout.HORIZONTAL);
-        String[][] cs = {{String.valueOf(db.contar("1=1")), "Contactos"}, {String.valueOf(db.contar("fecha = ?", hoy)), "Hoy (UTC)"},
-                {String.valueOf(db.contar("banda = 'CB'")), "En CB"}};
-        for (int i = 0; i < cs.length; i++) {
-            LinearLayout t = tarjeta();
-            t.addView(texto(cs[i][0], 24, TEXTO, true));
-            t.addView(texto(cs[i][1], 12, GRIS, false));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i < cs.length - 1) p.rightMargin = dp(10);
-            cifras.addView(t, p);
+    private void pintarBarra() {
+        barra.removeAllViews();
+        String[][] items = {{"CONTACTO", "+", "Contacto"}, {"LOG", "L", "Mi LOG"}, {"AIRE", "((", "En el aire"}, {"RADIOCLUB", "RC", "Radioclub"}, {"MAS", "···", "Más"}};
+        String actual = pestanaDe(pantalla);
+        for (String[] it : items) {
+            boolean si = it[0].equals(actual);
+            LinearLayout b = new LinearLayout(this);
+            b.setOrientation(LinearLayout.VERTICAL);
+            b.setGravity(Gravity.CENTER);
+            b.setMinimumHeight(dp(56));
+            TextView ic = texto(it[1], 13, si ? OSCURO : TEXTO, true);
+            ic.setGravity(Gravity.CENTER);
+            ic.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            ic.setBackground(fondo(si ? NARANJA : TARJETA, 0, 8));
+            b.addView(ic, new LinearLayout.LayoutParams(dp(30), dp(28)));
+            TextView t = texto(it[2], 11, si ? NARANJA : GRIS, true);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(3), 0, 0);
+            b.addView(t);
+            b.setOnClickListener(v -> mostrar(it[0]));
+            barra.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        contenido.addView(cifras, separado(14));
-
-        int act = prefs.getInt("actividad", 0);
-        String nomAct = act > 0 ? db.nombreActividad(act) : null;
-        if (nomAct != null) {
-            LinearLayout t = tarjeta();
-            t.addView(texto("ACTIVIDAD EN CURSO", 12, NARANJA, true));
-            t.addView(texto(nomAct, 18, TEXTO, true));
-            t.addView(texto(db.contar("actividad_numeral = ?", String.valueOf(act)) + " contactos", 13, GRIS, false));
-            t.setOnClickListener(v -> mostrar("ACTIVIDADES"));
-            contenido.addView(t, separado(14));
-        }
-
-        if (nube.conectada()) {
-            int pend = db.numPendientes();
-            TextView sy = texto((estadoSync.isEmpty() ? "Conectado con tu cuenta" : estadoSync)
-                    + (pend > 0 ? " · " + pend + " sin enviar" : "") + "  ·  Toca para sincronizar", 12, pend > 0 ? NARANJA : VERDE, false);
-            sy.setPadding(0, dp(12), 0, 0);
-            sy.setOnClickListener(v -> sincronizar(true));
-            contenido.addView(sy);
-        } else {
-            TextView sy = texto("Sin conectar con el PC · Ajustes → Conectar mi cuenta de Bitácora 26", 12, GRIS, false);
-            sy.setPadding(0, dp(12), 0, 0);
-            sy.setOnClickListener(v -> conectarCuenta());
-            contenido.addView(sy);
-        }
-
-        contenido.addView(rotulo("ÚLTIMOS CONTACTOS"));
-        List<Db.Qso> ult = db.qsos("TODOS", "", 0, 5, hoy);
-        if (ult.isEmpty()) contenido.addView(texto("Todavía no hay contactos. Pulsa «Apuntar contacto».", 14, GRIS, false));
-        else contenido.addView(listaQsos(ult, false));
     }
 
     // ------------------------------------------------------------------ CONTACTO
 
+    /** Botones de elegir con el mismo aspecto que las bandas (uno elegido en naranja). */
+    private Button ficha(String t, boolean si) {
+        Button b = boton(t, si ? NARANJA : TARJETA, si ? OSCURO : TEXTO);
+        b.setTextSize(14);
+        b.setBackground(si ? fondo(NARANJA, 0, 10) : fondo(TARJETA, BORDE, 10));
+        b.setMinHeight(dp(44));
+        b.setMinWidth(dp(60));
+        b.setPadding(dp(14), 0, dp(14), 0);
+        return b;
+    }
+
     private void pantallaContacto() {
-        LinearLayout cab = new LinearLayout(this);
-        cab.setOrientation(LinearLayout.HORIZONTAL);
-        cab.setGravity(Gravity.CENTER_VERTICAL);
-        cab.addView(texto("Nuevo contacto", 22, TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView reloj = texto("", 13, GRIS, false);
-        cab.addView(reloj);
-        contenido.addView(cab);
-        final String[] fechaHora = {ahoraUtc("dd/MM/yyyy"), ahoraUtc("HH:mm")};
-        reloj.setText(fechaHora[0].substring(0, 5) + " · " + fechaHora[1] + " UTC");
+        boolean cb = "CB".equals(tipoSel);
+        String banda = cb ? "CB" : bandaSel;
+        if (cb && !java.util.Arrays.asList(MODOS_CB).contains(modoSel)) modoSel = "AM";
 
-        contenido.addView(rotulo("INDICATIVO"));
-        EditText ind = campo("EA1XYZ", false, 26);
-        ind.setTypeface(Typeface.DEFAULT_BOLD);
+        // HF / CB y ON AIR en la misma fila
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setGravity(Gravity.CENTER_VERTICAL);
+        for (String t : new String[]{"HF", "CB"}) {
+            Button b = ficha(t, t.equals(tipoSel));
+            b.setOnClickListener(v -> { tipoSel = t; prefs.edit().putString("tipo", t).apply(); if (onAir) enviarOnAir(); mostrar("CONTACTO"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(44));
+            p.rightMargin = dp(6);
+            fila.addView(b, p);
+        }
+        fila.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        Button air = boton("ON AIR", onAir ? ROJO : Color.rgb(28, 20, 22), onAir ? Color.WHITE : Color.rgb(199, 122, 116));
+        air.setLetterSpacing(0.12f);
+        air.setBackground(fondo(onAir ? ROJO : Color.rgb(28, 20, 22), onAir ? ROJO : Color.rgb(74, 42, 42), 10));
+        air.setPadding(dp(16), 0, dp(16), 0);
+        air.setOnClickListener(v -> cambiarOnAir());
+        fila.addView(air, new LinearLayout.LayoutParams(-2, dp(44)));
+        contenido.addView(fila);
+
+        TextView reloj = texto(ahoraUtc("dd/MM") + " · " + ahoraUtc("HH:mm") + " UTC", 12, GRIS, false);
+        reloj.setPadding(0, dp(8), 0, 0);
+        contenido.addView(reloj);
+
+        contenido.addView(rotulo("INDICATIVO · ESCRÍBELO O DÍCTALO"));
+        LinearLayout filaInd = new LinearLayout(this);
+        filaInd.setOrientation(LinearLayout.HORIZONTAL);
+        EditText ind = campo(cb ? "30AB123" : "EA1XYZ", false, 26);
+        ind.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        ind.setTextColor(NARANJA);
         ind.setBackground(fondo(CAMPO, NARANJA, 10));
-        contenido.addView(ind);
+        filaInd.addView(ind, new LinearLayout.LayoutParams(0, dp(60), 1));
+        Button voz = boton("VOZ", TARJETA, TEXTO);
+        voz.setTextSize(13);
+        voz.setBackground(fondo(TARJETA, BORDE, 10));
+        voz.setOnClickListener(v -> dictar());
+        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(dp(64), dp(60));
+        pv.leftMargin = dp(8);
+        filaInd.addView(voz, pv);
+        contenido.addView(filaInd);
+        campoIndicativo = ind;
 
-        TextView aviso = texto("", 13, GRIS, false);
-        aviso.setPadding(0, dp(6), 0, 0);
-        contenido.addView(aviso);
+        // Tarjeta con la bandera, el país y lo que ya se sabe de él
+        LinearLayout tarjPais = tarjeta();
+        tarjPais.setOrientation(LinearLayout.HORIZONTAL);
+        tarjPais.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView bandera = new ImageView(this);
+        bandera.setScaleType(ImageView.ScaleType.FIT_XY);
+        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(dp(54), dp(36));
+        pb.rightMargin = dp(12);
+        tarjPais.addView(bandera, pb);
+        LinearLayout txtPais = new LinearLayout(this);
+        txtPais.setOrientation(LinearLayout.VERTICAL);
+        TextView pais = texto("", 16, TEXTO, true), sub = texto("Escribe o dicta el indicativo", 13, GRIS, false);
+        txtPais.addView(pais);
+        txtPais.addView(sub);
+        tarjPais.addView(txtPais, new LinearLayout.LayoutParams(0, -2, 1));
+        contenido.addView(tarjPais, separado(10));
 
-        EditText nombre = campo("Nombre", false, 16), qth = campo("QTH (ciudad)", false, 16), grid = campo("Locator", false, 16);
+        EditText nombre = campo("Nombre", false, 16), qth = campo("QTH (ciudad)", false, 16), grid = campo("Locator (si lo sabes)", false, 15);
+        contenido.addView(rotulo("NOMBRE"));
+        contenido.addView(nombre);
+        contenido.addView(rotulo("QTH"));
+        contenido.addView(qth);
+        contenido.addView(grid, separado(8));
+
         Button verQrz = boton("Ver en QRZ.com", TARJETA, NARANJA);
         verQrz.setTextSize(14);
         verQrz.setBackground(fondo(TARJETA, NARANJA, 10));
         verQrz.setVisibility(View.GONE);
         final String[] qrzDe = {""};
         verQrz.setOnClickListener(v -> abrirQrz(qrzDe[0]));
+        contenido.addView(verQrz, separado(8));
+
+        Runnable pintarPais = () -> {
+            String i = ind.getText().toString().trim();
+            String[] p = Paises.de(this, i, banda);
+            pais.setText(p == null ? (i.length() < 2 ? "" : "PAÍS DESCONOCIDO") : Paises.nombre(p));
+            Bitmap bm = p == null ? null : Paises.bandera(this, p[0]);
+            bandera.setImageBitmap(bm);
+            bandera.setVisibility(bm == null ? View.GONE : View.VISIBLE);
+            if (i.length() < 3) { sub.setText("Escribe o dicta el indicativo"); sub.setTextColor(GRIS); return; }
+            String ya = db.yaTrabajado(i.toUpperCase(Locale.ROOT));
+            int n = db.contar("indicativo = ?", i.toUpperCase(Locale.ROOT));
+            StringBuilder s = new StringBuilder();
+            if (nombre.getText().length() > 0) s.append(nombre.getText());
+            if (qth.getText().length() > 0) s.append(s.length() > 0 ? " · " : "").append(qth.getText());
+            s.append(s.length() > 0 ? " · " : "").append(n == 0 ? "Nuevo: no lo tienes en el LOG" : n + (n == 1 ? " contacto anterior" : " contactos anteriores") + " (" + ya + ")");
+            sub.setText(s);
+            sub.setTextColor(n == 0 ? VERDE : GRIS);
+        };
+
         final Runnable[] buscarQrz = new Runnable[1];
         buscarQrz[0] = () -> {
             String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
-            if (i.length() < 3 || "CB".equals(bandaSel) || !qrz.configurado()) { verQrz.setVisibility(View.GONE); return; }
+            if (i.length() < 3 || cb || !qrz.configurado()) { verQrz.setVisibility(View.GONE); return; }   // en CB nunca QRZ.com
             boolean faltan = nombre.getText().length() == 0 || qth.getText().length() == 0 || grid.getText().length() == 0;
             fondo.execute(() -> {
                 String[] d = qrz.buscar(i);
                 ui.post(() -> {
                     if (!i.equals(ind.getText().toString().trim().toUpperCase(Locale.ROOT))) return;   // ya ha escrito otro
-                    if (d == null || "CB".equals(bandaSel)) { verQrz.setVisibility(View.GONE); return; }
+                    if (d == null) { verQrz.setVisibility(View.GONE); return; }
                     qrzDe[0] = i;
                     verQrz.setText("Ver " + i + " en QRZ.com");
                     verQrz.setVisibility(View.VISIBLE);
-                    // Solo se rellena lo que falta (primero van los datos propios)
-                    if (faltan) {
+                    if (faltan) {   // solo lo que falta: primero van los datos propios
                         if (nombre.getText().length() == 0 && !d[0].isEmpty()) nombre.setText(d[0].toUpperCase(Locale.ROOT));
                         if (qth.getText().length() == 0 && !d[1].isEmpty()) qth.setText(d[1].toUpperCase(Locale.ROOT));
                         if (grid.getText().length() == 0 && !d[2].isEmpty()) grid.setText(d[2].toUpperCase(Locale.ROOT));
                     }
+                    pintarPais.run();
                 });
             });
         };
@@ -435,34 +577,36 @@ public class MainActivity extends Activity {
                 String i = s.toString().trim();
                 ui.removeCallbacks(esperaQrz);
                 verQrz.setVisibility(View.GONE);
-                if (i.length() < 3) { aviso.setText(""); return; }
-                ui.postDelayed(esperaQrz, 900);   // se busca en QRZ.com cuando deja de escribir
-                String ya = db.yaTrabajado(i);
-                aviso.setText(ya.isEmpty() ? "Nuevo: no lo tienes en el LOG" : "Ya trabajado: " + ya);
-                aviso.setTextColor(ya.isEmpty() ? VERDE : NARANJA);
-                String[] d = db.datosDe(i);   // primero los datos propios, como en el PC
-                if (d != null) {
-                    if (nombre.getText().length() == 0 && d[0] != null) nombre.setText(d[0]);
-                    if (qth.getText().length() == 0 && d[1] != null) qth.setText(d[1]);
-                    if (grid.getText().length() == 0 && d[2] != null) grid.setText(d[2]);
+                if (i.length() >= 3) {
+                    String[] d = db.datosDe(i.toUpperCase(Locale.ROOT));   // primero los datos propios, como en el PC
+                    if (d != null) {
+                        if (nombre.getText().length() == 0 && d[0] != null) nombre.setText(d[0]);
+                        if (qth.getText().length() == 0 && d[1] != null) qth.setText(d[1]);
+                        if (grid.getText().length() == 0 && d[2] != null) grid.setText(d[2]);
+                    }
+                    ui.postDelayed(esperaQrz, 900);   // se busca en QRZ.com cuando deja de escribir
                 }
+                pintarPais.run();
             }
         });
 
-        contenido.addView(rotulo("BANDA"));
+        // Banda y modo (en CB la banda es CB y solo sus modos)
         LinearLayout cajaBanda = new LinearLayout(this);
         cajaBanda.setOrientation(LinearLayout.VERTICAL);
-        contenido.addView(cajaBanda);
-        contenido.addView(rotulo("MODO"));
         LinearLayout cajaModo = new LinearLayout(this);
         cajaModo.setOrientation(LinearLayout.VERTICAL);
+        if (!cb) {
+            contenido.addView(rotulo("BANDA"));
+            contenido.addView(cajaBanda);
+        }
+        contenido.addView(rotulo("MODO"));
         contenido.addView(cajaModo);
         Runnable[] repintar = new Runnable[1];
         repintar[0] = () -> {
             cajaBanda.removeAllViews();
-            cajaBanda.addView(fichas(BANDAS, bandaSel, x -> { bandaSel = x; repintar[0].run(); buscarQrz[0].run(); }));
+            if (!cb) cajaBanda.addView(fichas(BANDAS_HF, bandaSel, x -> { bandaSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
             cajaModo.removeAllViews();
-            cajaModo.addView(fichas(MODOS, modoSel, x -> { modoSel = x; repintar[0].run(); }));
+            cajaModo.addView(fichas(cb ? MODOS_CB : MODOS_HF, modoSel, x -> { modoSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
         };
         repintar[0].run();
 
@@ -480,21 +624,17 @@ public class MainActivity extends Activity {
         rst.addView(c2, new LinearLayout.LayoutParams(0, -2, 1));
         contenido.addView(rst);
 
-        contenido.addView(verQrz, separado(10));
-        contenido.addView(rotulo("NOMBRE · QTH · LOCATOR"));
-        contenido.addView(nombre);
-        contenido.addView(qth, separado(8));
-        contenido.addView(grid, separado(8));
         EditText coment = campo("Comentario", false, 16);
-        contenido.addView(coment, separado(8));
+        contenido.addView(coment, separado(10));
 
         int act = prefs.getInt("actividad", 0);
         String nomAct = act > 0 ? db.nombreActividad(act) : null;
         contenido.addView(rotulo("ACTIVIDAD"));
-        TextView tAct = texto(nomAct == null ? "LOG principal (cámbiala en Actividades)" : nomAct, 16, nomAct == null ? GRIS : NARANJA, nomAct != null);
+        TextView tAct = texto(nomAct == null ? "LOG principal (cámbiala en Más → Mis actividades)" : nomAct, 15, nomAct == null ? GRIS : NARANJA, nomAct != null);
+        tAct.setOnClickListener(v -> mostrar("ACTIVIDADES"));
         contenido.addView(tAct);
 
-        Button guardar = boton("Guardar contacto", VERDE, Color.rgb(8, 36, 15));
+        Button guardar = boton("Guardar contacto", NARANJA, OSCURO);
         guardar.setTextSize(18);
         guardar.setOnClickListener(v -> {
             String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
@@ -505,7 +645,7 @@ public class MainActivity extends Activity {
             // Hora del momento de guardar, siempre en UTC
             q.fecha = ahoraUtc("dd/MM/yyyy");
             q.hora = ahoraUtc("HH:mm");
-            q.banda = bandaSel;
+            q.banda = banda;
             q.modo = modoSel;
             q.rstS = rs.getText().toString().trim();
             q.rstR = rr.getText().toString().trim();
@@ -526,132 +666,468 @@ public class MainActivity extends Activity {
         ind.requestFocus();
     }
 
-    // ------------------------------------------------------------------ LOG
+    // ------------------------------------------------------------------ dictar el indicativo por voz
+
+    private void dictar() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES");
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Di el indicativo en fonético: «Eco Alfa Cuatro…»");
+        try {
+            startActivityForResult(i, PEDIR_VOZ);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Este móvil no tiene reconocimiento de voz (instala o activa «Google» o «Dictado por voz»)", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override protected void onActivityResult(int pedido, int resultado, Intent datos) {
+        super.onActivityResult(pedido, resultado, datos);
+        if (pedido != PEDIR_VOZ || resultado != RESULT_OK || datos == null) return;
+        ArrayList<String> oidos = datos.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        String mejor = null;
+        if (oidos != null)
+            for (String o : oidos) {
+                String c = Voz.aIndicativo(o);
+                if (c.matches("[A-Z0-9/]{3,15}") && (mejor == null || (Paises.esIndicativoRadioaficionado(c) && !Paises.esIndicativoRadioaficionado(mejor)))) mejor = c;
+            }
+        if (mejor == null) {
+            Toast.makeText(this, "No lo he entendido" + (oidos != null && !oidos.isEmpty() ? ": «" + oidos.get(0) + "»" : "") + ". Prueba otra vez despacio.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (campoIndicativo != null && "CONTACTO".equals(pantalla)) {
+            campoIndicativo.setText(mejor);
+            campoIndicativo.setSelection(mejor.length());
+        }
+    }
+
+    // ------------------------------------------------------------------ ON AIR (Cluster de Bitácora 26, igual que el PC)
+
+    private String indicativoOnAir() {
+        String cb = prefs.getString("indCb", "");
+        return "CB".equals(tipoSel) && !cb.isEmpty() ? cb : operador();
+    }
+
+    private void cambiarOnAir() {
+        if (!nube.conectada()) {
+            Toast.makeText(this, "Para salir en el Cluster, conecta antes tu cuenta (Más → Sincronización)", Toast.LENGTH_LONG).show();
+            return;
+        }
+        onAir = !onAir;
+        ui.removeCallbacks(repetirOnAir);
+        if (onAir) {
+            Toast.makeText(this, "ON AIR: sales en el Cluster de Bitácora 26 como " + indicativoOnAir(), Toast.LENGTH_SHORT).show();
+            enviarOnAir();
+        } else {
+            String c = cuentaOnAir;
+            cuentaOnAir = "";
+            if (!c.isEmpty()) hiloCluster.execute(() -> nube.offAir(c));
+        }
+        mostrar(pantalla);
+    }
+
+    /** Se repite cada minuto (si no, el Cluster lo quita a los 3 minutos). */
+    private final Runnable repetirOnAir = new Runnable() {
+        @Override public void run() {
+            if (!onAir) return;
+            enviarOnAir();
+        }
+    };
+
+    private void enviarOnAir() {
+        ui.removeCallbacks(repetirOnAir);
+        String banda = "CB".equals(tipoSel) ? "CB" : bandaSel, modo = modoSel, op = indicativoOnAir();
+        String[] p = Paises.de(this, op, banda);
+        String cuenta = nube.cuentaPara(banda), antes = cuentaOnAir;
+        cuentaOnAir = cuenta;
+        hiloCluster.execute(() -> {
+            if (!antes.isEmpty() && !antes.equals(cuenta)) nube.offAir(antes);   // de HF a CB: la otra cuenta deja de estar en el aire
+            String e = nube.onAir(cuenta, op, banda, modo, p == null ? "" : p[0]);
+            if (e != null) ui.post(() -> { if (onAir) Toast.makeText(this, "ON AIR: " + e + ". Se seguirá intentando.", Toast.LENGTH_LONG).show(); });
+        });
+        ui.postDelayed(repetirOnAir, 60_000);
+    }
+
+    // ------------------------------------------------------------------ MI LOG: mapa fijo arriba y la lista debajo
+
+    private MapView mapa;
+    private final Map<String, Marker> marcas = new HashMap<>();
+    private final Map<String, double[]> posiciones = new HashMap<>();
+    private final Map<String, View> filasLog = new HashMap<>();
+    private final Map<String, Db.Qso> qsosLog = new HashMap<>();
+
+    /** Mi locator: el de la ficha de la cuenta o el que se ponga en Más. */
+    private double[] miPosicion() {
+        String g = prefs.getString("miLocator", "");
+        if (g.isEmpty()) g = prefs.getString("gridCuenta", "");
+        return Geo.grid(g);
+    }
 
     private void pantallaLog() {
-        LinearLayout cab = new LinearLayout(this);
-        cab.setOrientation(LinearLayout.HORIZONTAL);
-        cab.setGravity(Gravity.CENTER_VERTICAL);
-        cab.addView(texto("Mi LOG", 22, TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView exp = texto("Exportar ADI", 14, NARANJA, true);
-        exp.setPadding(dp(10), dp(10), 0, dp(10));
-        exp.setOnClickListener(v -> exportarAdi());
-        cab.addView(exp);
-        contenido.addView(cab);
+        LinearLayout todo = new LinearLayout(this);
+        todo.setOrientation(LinearLayout.VERTICAL);
+        todo.setPadding(dp(12), dp(10), dp(12), 0);
+        marco.addView(todo, new FrameLayout.LayoutParams(-1, -1));
 
-        EditText busca = campo("Buscar indicativo", false, 16);
-        busca.setText(buscaLog);
-        contenido.addView(busca, separado(10));
+        // Fila de arriba: Filtros, resumen, leyenda y el botón ⋮
+        LinearLayout arriba = new LinearLayout(this);
+        arriba.setOrientation(LinearLayout.HORIZONTAL);
+        arriba.setGravity(Gravity.CENTER_VERTICAL);
+        Button bFiltros = ficha(filtrosAbiertos ? "Ocultar filtros" : "Filtros", false);
+        if (filtrosAbiertos) bFiltros.setBackground(fondo(TARJETA, NARANJA, 10));
+        bFiltros.setOnClickListener(v -> { filtrosAbiertos = !filtrosAbiertos; mostrar("LOG"); });
+        arriba.addView(bFiltros, new LinearLayout.LayoutParams(-2, dp(44)));
+        String per = "HOY".equals(filtroPeriodo) ? "Hoy" : "ACT".equals(filtroPeriodo) ? "Esta actividad" : "Todo";
+        TextView resumen = texto("  " + filtroBanda + " · " + per + (buscaLog.isEmpty() ? "" : " · «" + buscaLog + "»"), 12, GRIS, false);
+        resumen.setSingleLine(true);
+        resumen.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        arriba.addView(resumen, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView leyenda = texto("ámbar = confirmado", 11, NARANJA, false);
+        arriba.addView(leyenda);
+        TextView menu = texto("  ⋮  ", 22, TEXTO, true);
+        menu.setOnClickListener(v -> menuLog());
+        arriba.addView(menu);
+        todo.addView(arriba);
 
-        LinearLayout filtros = new LinearLayout(this);
-        filtros.setOrientation(LinearLayout.HORIZONTAL);
+        if (filtrosAbiertos) {
+            LinearLayout panel = tarjeta();
+            EditText busca = campo("Buscar indicativo, nombre o QTH", false, 15);
+            busca.setText(buscaLog);
+            panel.addView(busca);
+            LinearLayout fb = new LinearLayout(this);
+            fb.setOrientation(LinearLayout.HORIZONTAL);
+            for (String t : new String[]{"TODOS", "HF", "CB"}) {
+                Button b = ficha(t, t.equals(filtroBanda));
+                b.setOnClickListener(v -> { filtroBanda = t; mostrar("LOG"); });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(42)); p.rightMargin = dp(6);
+                fb.addView(b, p);
+            }
+            panel.addView(fb, separado(8));
+            LinearLayout fp = new LinearLayout(this);
+            fp.setOrientation(LinearLayout.HORIZONTAL);
+            String[][] ps = {{"HOY", "Hoy"}, {"ACT", "Esta actividad"}, {"TODO", "Todo"}};
+            for (String[] t : ps) {
+                Button b = ficha(t[1], t[0].equals(filtroPeriodo));
+                b.setOnClickListener(v -> { filtroPeriodo = t[0]; mostrar("LOG"); });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(42)); p.rightMargin = dp(6);
+                fp.addView(b, p);
+            }
+            panel.addView(fp, separado(8));
+            busca.setOnEditorActionListener((v, a, e) -> { buscaLog = busca.getText().toString().trim(); mostrar("LOG"); return true; });
+            Button aplicar = boton("Buscar", NARANJA, OSCURO);
+            aplicar.setTextSize(14);
+            aplicar.setOnClickListener(v -> { buscaLog = busca.getText().toString().trim(); mostrar("LOG"); });
+            panel.addView(aplicar, separado(8));
+            todo.addView(panel, separado(8));
+        }
+
+        // El mapa: siempre visible, fijo arriba
+        mapa = new MapView(this);
+        mapa.setTileSource(TileSourceFactory.MAPNIK);
+        mapa.setMultiTouchControls(true);
+        mapa.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
+        mapa.getOverlayManager().getTilesOverlay().setColorFilter(TilesOverlay.INVERT_COLORS);   // oscuro, como la app
+        mapa.setTilesScaledToDpi(true);
+        mapa.getController().setZoom(4.0);
+        double[] casa = miPosicion();
+        mapa.getController().setCenter(casa != null ? new GeoPoint(casa[0], casa[1]) : new GeoPoint(40.4, -3.7));
+        LinearLayout.LayoutParams pm = new LinearLayout.LayoutParams(-1, dp(filtrosAbiertos ? 200 : 260));
+        pm.topMargin = dp(8);
+        todo.addView(mapa, pm);
+        marcas.clear();
+        if (casa != null) {
+            Marker m = new Marker(mapa);
+            m.setPosition(new GeoPoint(casa[0], casa[1]));
+            m.setIcon(punto(VERDE, 14, true));
+            m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+            m.setTitle("Mi QTH");
+            mapa.getOverlays().add(m);
+        }
+
+        TextView ayuda = texto("Toca un contacto para verlo en el mapa · mantén pulsado para más opciones", 11, GRIS, false);
+        ayuda.setPadding(0, dp(6), 0, dp(4));
+        todo.addView(ayuda);
+
+        // La lista: lo único que se mueve
+        ScrollView sv = new ScrollView(this);
         LinearLayout lista = new LinearLayout(this);
         lista.setOrientation(LinearLayout.VERTICAL);
-        Runnable recargar = () -> {
-            lista.removeAllViews();
-            List<Db.Qso> qs = db.qsos(filtroLog, buscaLog, 0, 300, ahoraUtc("dd/MM/yyyy"));
-            if (qs.isEmpty()) lista.addView(texto("No hay contactos.", 14, GRIS, false));
-            else lista.addView(listaQsos(qs, true));
-        };
-        String[][] fs = {{"TODOS", "Todos"}, {"HF", "HF"}, {"CB", "CB"}, {"HOY", "Hoy"}};
-        List<Button> botones = new ArrayList<>();
-        for (String[] f : fs) {
-            Button b = boton(f[1], TARJETA, TEXTO);
-            b.setTextSize(13);
-            b.setMinHeight(dp(40));
-            botones.add(b);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
-            p.rightMargin = dp(6);
-            filtros.addView(b, p);
-        }
-        Runnable pintarFiltros = () -> {
-            for (int i = 0; i < fs.length; i++) {
-                boolean si = fs[i][0].equals(filtroLog);
-                botones.get(i).setBackground(si ? fondo(NARANJA, 0, 20) : fondo(TARJETA, BORDE, 20));
-                botones.get(i).setTextColor(si ? OSCURO : TEXTO);
-            }
-        };
-        for (int i = 0; i < fs.length; i++) {
-            String f = fs[i][0];
-            botones.get(i).setOnClickListener(v -> { filtroLog = f; pintarFiltros.run(); recargar.run(); });
-        }
-        pintarFiltros.run();
-        contenido.addView(filtros, separado(10));
-        contenido.addView(lista, separado(12));
-        busca.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            public void afterTextChanged(Editable s) { buscaLog = s.toString(); recargar.run(); }
-        });
-        recargar.run();
-    }
+        lista.setPadding(0, 0, 0, dp(12));
+        sv.addView(lista);
+        todo.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
 
-    /** Lista de contactos en una tarjeta. Con «borrable», una pulsación larga ofrece borrarlo. */
-    private View listaQsos(List<Db.Qso> qs, boolean borrable) {
-        LinearLayout t = tarjeta();
-        t.setPadding(0, 0, 0, 0);
-        String fechaAnt = null;
-        for (int i = 0; i < qs.size(); i++) {
-            Db.Qso q = qs.get(i);
-            if (borrable && !q.fecha.equals(fechaAnt)) {
-                TextView f = texto(q.fecha, 12, GRIS, true);
-                f.setPadding(dp(14), dp(10), dp(14), dp(2));
-                t.addView(f);
-                fechaAnt = q.fecha;
-            }
+        int act = prefs.getInt("actividad", 0);
+        List<Db.Qso> qs = db.buscarLog(filtroBanda, filtroPeriodo, buscaLog, act, ahoraUtc("dd/MM/yyyy"), 300);
+        if (qs.isEmpty()) {
+            String porque = "HOY".equals(filtroPeriodo) ? "No hay contactos de hoy (UTC). Pulsa Filtros → Todo para ver los demás."
+                    : "ACT".equals(filtroPeriodo) && act == 0 ? "No hay actividad en uso (Más → Mis actividades)." : "No hay contactos con estos filtros.";
+            lista.addView(texto(porque, 14, GRIS, false));
+        }
+        Map<String, View> filas = filasLog;
+        filasLog.clear();
+        qsosLog.clear();
+        for (Db.Qso q : qs) {
             LinearLayout fila = new LinearLayout(this);
             fila.setOrientation(LinearLayout.HORIZONTAL);
-            fila.setPadding(dp(14), dp(10), dp(14), dp(10));
+            fila.setGravity(Gravity.CENTER_VERTICAL);
+            fila.setPadding(dp(12), dp(8), dp(12), dp(8));
+            boolean elegido = q.uuid != null && q.uuid.equals(qsoElegido);
+            fila.setBackground(fondo(elegido ? Color.rgb(19, 36, 58) : TARJETA, elegido ? AZUL : BORDE, 10));
             LinearLayout izq = new LinearLayout(this);
             izq.setOrientation(LinearLayout.VERTICAL);
-            izq.addView(texto(q.indicativo, 16, TEXTO, true));
-            StringBuilder det = new StringBuilder();
-            if (q.nombre != null && !q.nombre.isEmpty()) det.append(q.nombre);
-            if (q.qth != null && !q.qth.isEmpty()) det.append(det.length() > 0 ? " · " : "").append(q.qth);
-            det.append(det.length() > 0 ? " · " : "").append(q.rstS).append('/').append(q.rstR);
-            izq.addView(texto(det.toString(), 12, GRIS, false));
+            izq.addView(texto(q.indicativo, 15, q.confirmado() ? NARANJA : TEXTO, true));
+            StringBuilder det = new StringBuilder(q.banda + " · " + q.modo + " · " + q.fecha.substring(0, Math.min(5, q.fecha.length())) + " "
+                    + horaParaVer(q.fecha, q.hora));
+            if (q.nombre != null && !q.nombre.isEmpty()) det.append(" · ").append(q.nombre);
+            if (q.qth != null && !q.qth.isEmpty()) det.append(" · ").append(q.qth);
+            String[] p = Paises.de(this, q.indicativo, q.banda);
+            if (p != null) det.append(" · ").append(Paises.nombre(p));
+            TextView td = texto(det.toString(), 12, GRIS, false);
+            izq.addView(td);
             fila.addView(izq, new LinearLayout.LayoutParams(0, -2, 1));
-            LinearLayout der = new LinearLayout(this);
-            der.setOrientation(LinearLayout.VERTICAL);
-            der.setGravity(Gravity.END);
-            TextView bm = texto(q.banda + " " + q.modo, 12, colorModo(q.modo), true);
-            bm.setGravity(Gravity.END);
-            der.addView(bm);
-            TextView h = texto(horaParaVer(q.fecha, q.hora) + (prefs.getBoolean("verLocal", false) ? "" : " UTC"), 12, GRIS, false);
-            h.setGravity(Gravity.END);
-            der.addView(h);
-            fila.addView(der);
-            if (borrable) {
-                fila.setOnLongClickListener(v -> {
-                    boolean cb = "CB".equals(q.banda);
-                    String[] ops = cb ? new String[]{"Borrar contacto"} : new String[]{"Ver " + q.indicativo + " en QRZ.com", "Borrar contacto"};
-                    new AlertDialog.Builder(this).setTitle(q.indicativo).setItems(ops, (dd, w) -> {
-                        if (!cb && w == 0) { abrirQrz(q.indicativo); return; }
-                        new AlertDialog.Builder(this)
-                                .setTitle("Borrar contacto")
-                                .setMessage("¿Borrar el contacto con " + q.indicativo + " (" + q.fecha + " " + q.hora + " UTC)?"
-                                        + (nube.conectada() ? "\n\nTambién se borrará en tu PC." : ""))
-                                .setPositiveButton("Borrar", (d, ww) -> {
-                                    db.borrar(q.id);
-                                    nube.encolarQso(null, q.uuid, operador());
-                                    sincronizar(false);
-                                    mostrar("LOG");
-                                })
-                                .setNegativeButton("Cancelar", null)
-                                .show();
-                    }).show();
-                    return true;
+            TextView km = texto("", 12, GRIS, true);
+            km.setTag("km");
+            fila.addView(km);
+            fila.setOnClickListener(v -> elegirEnMapa(q, true));
+            fila.setOnLongClickListener(v -> { opcionesQso(q); return true; });
+            LinearLayout.LayoutParams pf = new LinearLayout.LayoutParams(-1, -2);
+            pf.bottomMargin = dp(6);
+            lista.addView(fila, pf);
+            if (q.uuid != null) { filas.put(q.uuid, fila); qsosLog.put(q.uuid, q); }
+        }
+        situarEnMapa(qs, filas, casa);
+    }
+
+    /** Un punto redondo para el mapa. */
+    private BitmapDrawable punto(int color, int tamDp, boolean cuadrado) {
+        int t = dp(tamDp);
+        Bitmap b = Bitmap.createBitmap(t, t, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.rgb(12, 20, 32));
+        if (cuadrado) c.drawRect(0, 0, t, t, p); else c.drawCircle(t / 2f, t / 2f, t / 2f, p);
+        p.setColor(color);
+        int borde = dp(2);
+        if (cuadrado) c.drawRect(borde, borde, t - borde, t - borde, p); else c.drawCircle(t / 2f, t / 2f, t / 2f - borde, p);
+        return new BitmapDrawable(getResources(), b);
+    }
+
+    /** Pone en el mapa los contactos de la lista: con su locator o, si no, con su QTH (buscado una sola vez). */
+    private void situarEnMapa(List<Db.Qso> qs, Map<String, View> filas, double[] casa) {
+        MapView este = mapa;
+        hiloMapa.execute(() -> {
+            int buscados = 0;
+            for (Db.Qso q : qs) {
+                if (mapa != este || q.uuid == null) return;   // ya se ha cambiado de pantalla
+                double[] pos = posiciones.get(q.uuid);
+                if (pos == null) {
+                    pos = Geo.grid(q.grid);
+                    if (pos == null && q.qth != null && !q.qth.isEmpty()) {
+                        String[] p = Paises.de(this, q.indicativo, q.banda);
+                        String iso = p == null ? null : p[0];
+                        double[] g = Geo.guardado(db.getReadableDatabase(), q.qth, iso);
+                        if (g == null && hayRed && buscados < 25) { buscados++; g = Geo.buscar(db.getWritableDatabase(), q.qth, iso); }
+                        pos = g == Geo.NO_ENCONTRADO ? null : g;
+                    }
+                    if (pos != null) posiciones.put(q.uuid, pos);
+                }
+                if (pos == null) continue;
+                double[] fp = pos;
+                ui.post(() -> {
+                    if (mapa != este) return;
+                    Marker m = new Marker(este);
+                    m.setPosition(new GeoPoint(fp[0], fp[1]));
+                    m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+                    m.setTitle(q.indicativo);
+                    boolean el = q.uuid.equals(qsoElegido);
+                    m.setIcon(punto(el ? AZUL : (q.confirmado() ? NARANJA : GRIS), el ? 18 : 11, false));
+                    m.setOnMarkerClickListener((mk, mv) -> { elegirEnMapa(q, false); return true; });
+                    este.getOverlays().add(m);
+                    marcas.put(q.uuid, m);
+                    View f = filas.get(q.uuid);
+                    if (f != null && casa != null) {
+                        TextView km = f.findViewWithTag("km");
+                        if (km != null) km.setText(String.format(Locale.ROOT, "%,d km", Geo.km(casa, fp)).replace(',', ' '));
+                    }
+                    if (el) este.getController().animateTo(m.getPosition());
+                    este.invalidate();
                 });
             }
-            t.addView(fila);
-            if (i < qs.size() - 1) {
-                View linea = new View(this);
-                linea.setBackgroundColor(Color.rgb(42, 58, 82));
-                t.addView(linea, new LinearLayout.LayoutParams(-1, dp(1)));
-            }
-        }
-        return t;
+        });
     }
+
+    private void elegirEnMapa(Db.Qso q, boolean desdeLista) {
+        qsoElegido = q.uuid;
+        if (mapa == null) return;
+        for (Map.Entry<String, Marker> e : marcas.entrySet()) {
+            boolean el = e.getKey().equals(q.uuid);
+            Db.Qso otro = qsosLog.get(e.getKey());
+            e.getValue().setIcon(punto(el ? AZUL : (otro != null && otro.confirmado() ? NARANJA : GRIS), el ? 18 : 11, false));
+        }
+        Marker m = marcas.get(q.uuid);
+        if (m != null) {
+            m.setIcon(punto(AZUL, 18, false));
+            mapa.getOverlays().remove(m);
+            mapa.getOverlays().add(m);   // encima de los demás
+            mapa.getController().animateTo(m.getPosition());
+            m.showInfoWindow();
+        } else if (desdeLista) {
+            Toast.makeText(this, q.indicativo + ": no tiene locator ni QTH que se encuentre en el mapa", Toast.LENGTH_SHORT).show();
+        }
+        mapa.invalidate();
+        // Marcar la fila elegida (sin mover el mapa ni la lista)
+        for (Map.Entry<String, View> e : filasLog.entrySet()) {
+            boolean el = e.getKey().equals(q.uuid);
+            e.getValue().setBackground(fondo(el ? Color.rgb(19, 36, 58) : TARJETA, el ? AZUL : BORDE, 10));
+        }
+    }
+
+
+    private void opcionesQso(Db.Qso q) {
+        boolean cb = "CB".equals(q.banda);
+        String[] ops = cb ? new String[]{"Borrar contacto"} : new String[]{"Ver " + q.indicativo + " en QRZ.com", "Borrar contacto"};
+        new AlertDialog.Builder(this).setTitle(q.indicativo + " · " + q.fecha + " " + q.hora + " UTC").setItems(ops, (dd, w) -> {
+            if (!cb && w == 0) { abrirQrz(q.indicativo); return; }
+            new AlertDialog.Builder(this)
+                    .setTitle("Borrar contacto")
+                    .setMessage("¿Borrar el contacto con " + q.indicativo + " (" + q.fecha + " " + q.hora + " UTC)?"
+                            + (nube.conectada() ? "\n\nTambién se borrará en tu PC." : ""))
+                    .setPositiveButton("Borrar", (d, ww) -> {
+                        db.borrar(q.id);
+                        nube.encolarQso(null, q.uuid, operador());
+                        sincronizar(false);
+                        mostrar("LOG");
+                    })
+                    .setNegativeButton("Cancelar", null)
+                    .show();
+        }).show();
+    }
+
+    private void menuLog() {
+        String[] ops = {"Exportar ADI (todo el LOG)", "Ver confirmaciones"};
+        new AlertDialog.Builder(this).setItems(ops, (d, w) -> {
+            if (w == 0) exportarAdi();
+            else mostrar("CONFIRMACIONES");
+        }).show();
+    }
+
+    private void pantallaConfirmaciones() {
+        contenido.addView(titulo("Confirmaciones"));
+        int[] r = db.resumenConfirmaciones();
+        LinearLayout t = tarjeta();
+        t.addView(texto(r[0] + " contactos confirmados", 18, NARANJA, true));
+        t.addView(texto("LoTW " + r[1] + " · eQSL " + r[2] + " · QRZ.com " + r[3] + " · Bitácora 26 " + r[4], 14, GRIS, false));
+        contenido.addView(t, separado(8));
+        TextView n = texto("No hay que bajarlas desde aquí: las baja el PC y llegan al móvil al sincronizar, igual que al portátil. "
+                + "En Mi LOG, el indicativo en ámbar es un contacto confirmado.", 13, GRIS, false);
+        n.setPadding(0, dp(12), 0, 0);
+        contenido.addView(n);
+        contenido.addView(rotulo("ÚLTIMOS CONFIRMADOS"));
+        int vistos = 0;
+        for (Db.Qso q : db.buscarLog("TODOS", "TODO", "", 0, "", 2000)) {
+            if (!q.confirmado()) continue;
+            LinearLayout f = tarjeta();
+            f.addView(texto(q.indicativo, 15, NARANJA, true));
+            f.addView(texto(q.banda + " · " + q.modo + " · " + q.fecha + " · " + textoConf(q), 12, GRIS, false));
+            contenido.addView(f, separado(6));
+            if (++vistos >= 30) break;
+        }
+        if (vistos == 0) contenido.addView(texto("Todavía no ha llegado ninguna confirmación del PC.", 14, GRIS, false));
+    }
+
+    /** Con quién está confirmado, como la columna «Confirmación» del PC (versión corta). */
+    static String textoConf(Db.Qso q) {
+        List<String> s = new ArrayList<>();
+        if ((q.qsl & 8) != 0) s.add("LoTW");
+        if ((q.qsl & 4) != 0) s.add("eQSL");
+        if ((q.qsl & 16) != 0) s.add("QRZ");
+        if ((q.qsl & 34) != 0 || (q.conf != null && !q.conf.isEmpty())) s.add("Bitácora 26");
+        return String.join(" · ", s);
+    }
+
+    // ------------------------------------------------------------------ EN EL AIRE y RADIOCLUB (siguientes tandas)
+
+    private void pantallaAire() {
+        contenido.addView(titulo("En el aire"));
+        LinearLayout t = tarjeta();
+        t.addView(texto(onAir ? "ON AIR: estás en el Cluster de Bitácora 26 como " + indicativoOnAir() : "No estás ON AIR", 16, onAir ? ROJO : TEXTO, true));
+        t.addView(texto("El botón ON AIR está en la pestaña Contacto, al lado de HF y CB.", 13, GRIS, false));
+        contenido.addView(t, separado(8));
+        TextView n = texto("En las siguientes versiones de la app llegan aquí: la lista del Cluster (Bitácora 26, DX Fun y CB), "
+                + "tu emisora por cable USB, FT8 y FT4, y el mapa de propagación.", 13, GRIS, false);
+        n.setPadding(0, dp(14), 0, 0);
+        contenido.addView(n);
+    }
+
+    private void pantallaRadioclub() {
+        contenido.addView(titulo("Radioclub"));
+        TextView n = texto("La gestión del radioclub (socios, papeles, cuotas, actividades, LOG Radioclub y lista BANDA CIUDADANA) "
+                + "llega en una de las siguientes versiones de la app. De momento se hace desde el PC.", 14, GRIS, false);
+        contenido.addView(n);
+    }
+
+    // ------------------------------------------------------------------ MÁS
+
+    private void opcionMas(String titulo, String sub, Runnable alPulsar) {
+        LinearLayout t = tarjeta();
+        t.addView(texto(titulo, 16, TEXTO, true));
+        if (sub != null && !sub.isEmpty()) t.addView(texto(sub, 12, GRIS, false));
+        t.setOnClickListener(v -> alPulsar.run());
+        contenido.addView(t, separado(8));
+    }
+
+    private void pantallaMas() {
+        contenido.addView(titulo("Más"));
+        contenido.addView(rotulo("SINCRONIZACIÓN"));
+        if (nube.conectada()) {
+            int pend = db.numPendientes();
+            opcionMas("Sincronizar ahora con el PC", (estadoSync.isEmpty() ? "Conectado con tu cuenta" : estadoSync) + (pend > 0 ? " · " + pend + " sin enviar" : ""), () -> sincronizar(true));
+            opcionMas("Cuenta de Bitácora 26: " + nube.cuenta(), "Pulsa para desconectar este móvil", this::desconectarCuenta);
+        } else {
+            opcionMas("Conectar mi cuenta de Bitácora 26", "Para tener aquí lo mismo que en el PC", this::conectarCuenta);
+        }
+        opcionMas("Confirmaciones", "LoTW, eQSL, QRZ.com y Bitácora 26 (llegan del PC)", () -> mostrar("CONFIRMACIONES"));
+        opcionMas(qrz.configurado() ? "Cuenta de QRZ.com: " + prefs.getString("qrzUsuario", "") : "Cuenta de QRZ.com",
+                "Para rellenar nombre y QTH (nunca en CB)", this::cuentaQrz);
+
+        contenido.addView(rotulo("MI LOG"));
+        int act = prefs.getInt("actividad", 0);
+        String nomAct = act > 0 ? db.nombreActividad(act) : null;
+        opcionMas("Mis actividades", nomAct == null ? "Apuntando en el LOG principal" : "En uso: " + nomAct, () -> mostrar("ACTIVIDADES"));
+        opcionMas("Exportar ADI (todo el LOG)", "Compartir por WhatsApp, correo o Drive", this::exportarAdi);
+
+        contenido.addView(rotulo("AJUSTES"));
+        opcionMas("Mi indicativo: " + (operador().isEmpty() ? "sin poner" : operador()), "Va como operador en cada contacto", () -> pedirIndicativo(false));
+        String loc = prefs.getString("miLocator", "");
+        String locCuenta = prefs.getString("gridCuenta", "");
+        opcionMas("Mi locator: " + (!loc.isEmpty() ? loc : !locCuenta.isEmpty() ? locCuenta + " (de tu cuenta)" : "sin poner"),
+                "Tu QTH en el mapa y las distancias", this::pedirLocator);
+        opcionMas(prefs.getBoolean("verLocal", false) ? "Horas en hora local" : "Horas en UTC",
+                "Pulsa para cambiar. Se guardan siempre en UTC.", () -> { prefs.edit().putBoolean("verLocal", !prefs.getBoolean("verLocal", false)).apply(); mostrar("MAS"); });
+        opcionMas("Acerca de Bitácora 26 móvil " + VERSION, "bitacora26.es · EA4IXR", () ->
+                new AlertDialog.Builder(this).setTitle("Bitácora 26 móvil " + VERSION)
+                        .setMessage("Acompañante de Bitácora 26 para PC.\n\nLa hora se guarda siempre en UTC.\n\nMapa: © colaboradores de OpenStreetMap.\n\nbitacora26.es · EA4IXR")
+                        .setPositiveButton("Vale", null)
+                        .setNeutralButton("Abrir la web", (x, y) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://bitacora26.es"))))
+                        .show());
+    }
+
+    private void pedirLocator() {
+        EditText e = campo("IN80DG", false, 20);
+        e.setText(prefs.getString("miLocator", ""));
+        new AlertDialog.Builder(this).setTitle("Mi locator")
+                .setMessage("Déjalo vacío para usar el de tu cuenta de Bitácora 26.")
+                .setView(caja(e))
+                .setPositiveButton("Guardar", (d, w) -> {
+                    String g = e.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    if (!g.isEmpty() && Geo.grid(g) == null) { Toast.makeText(this, "Locator no válido (ejemplo: IN80DG)", Toast.LENGTH_LONG).show(); return; }
+                    prefs.edit().putString("miLocator", g).apply();
+                    mostrar("MAS");
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    // ------------------------------------------------------------------ MIS ACTIVIDADES
 
     /** Mismos colores de fonía que la cuadrícula del PC: SSB verde, AM naranja, FM azul. */
     static int colorModo(String m) {
@@ -729,6 +1205,8 @@ public class MainActivity extends Activity {
         contenido.addView(ayuda);
     }
 
+    // ------------------------------------------------------------------ cuentas, ajustes y exportar
+
     // ------------------------------------------------------------------ ajustes y exportar
 
     private void pedirIndicativo(boolean primeraVez) {
@@ -747,29 +1225,6 @@ public class MainActivity extends Activity {
         b.show();
     }
 
-    private void ajustes() {
-        String[] ops = {"Cambiar mi indicativo (" + operador() + ")",
-                prefs.getBoolean("verLocal", false) ? "Ver horas en UTC (ahora: hora local)" : "Ver horas en hora local (ahora: UTC)",
-                "Exportar todo el LOG (ADI)",
-                nube.conectada() ? "Cuenta de Bitácora 26: " + nube.cuenta() + " (desconectar)" : "Conectar mi cuenta de Bitácora 26 (sincronizar con el PC)",
-                "Sincronizar ahora con el PC",
-                qrz.configurado() ? "Cuenta de QRZ.com: " + prefs.getString("qrzUsuario", "") : "Cuenta de QRZ.com (para buscar nombre y QTH)",
-                "Acerca de Bitácora 26 móvil"};
-        new AlertDialog.Builder(this).setTitle("Ajustes").setItems(ops, (d, w) -> {
-            if (w == 0) pedirIndicativo(false);
-            else if (w == 1) { prefs.edit().putBoolean("verLocal", !prefs.getBoolean("verLocal", false)).apply(); mostrar(pantalla); }
-            else if (w == 2) exportarAdi();
-            else if (w == 3) { if (nube.conectada()) desconectarCuenta(); else conectarCuenta(); }
-            else if (w == 4) sincronizar(true);
-            else if (w == 5) cuentaQrz();
-            else new AlertDialog.Builder(this).setTitle("Bitácora 26 móvil " + VERSION)
-                        .setMessage("LOG de bolsillo, acompañante de Bitácora 26 para PC.\n\nLa hora se guarda siempre en UTC. "
-                                + "Exporta el LOG en ADI y lo importas en el PC (Archivo → Importar).\n\nbitacora26.es · EA4IXR")
-                        .setPositiveButton("Vale", null)
-                        .setNeutralButton("Abrir la web", (x, y) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://bitacora26.es"))))
-                        .show();
-        }).show();
-    }
 
     private void abrirQrz(String call) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.qrz.com/db/" + Uri.encode(call)))); } catch (Exception ignored) { }

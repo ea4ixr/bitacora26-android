@@ -39,6 +39,7 @@ jobs:
           name: Bitacora26-movil-${{ env.V }}
           path: Bitacora26-movil-*.apk
       - name: Publicar en Releases (pruebas)
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
