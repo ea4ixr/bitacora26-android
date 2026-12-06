@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.5";
+    static final String VERSION = "0.6";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -838,7 +838,10 @@ public class MainActivity extends Activity {
         mapa.setTileSource(TileSourceFactory.MAPNIK);
         mapa.setMultiTouchControls(true);
         mapa.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
-        mapa.getOverlayManager().getTilesOverlay().setColorFilter(TilesOverlay.INVERT_COLORS);   // oscuro, como la app
+        // El mismo mapa que el PC: OpenStreetMap con sus colores de siempre, mar azul mientras carga, y la noche oscurecida
+        mapa.getOverlayManager().getTilesOverlay().setLoadingBackgroundColor(Color.rgb(28, 74, 128));
+        mapa.getOverlayManager().getTilesOverlay().setLoadingLineColor(Color.rgb(28, 74, 128));
+        mapa.getOverlays().add(new CapaNoche());
         mapa.setTilesScaledToDpi(true);
         mapa.getController().setZoom(4.0);
         double[] casa = miPosicion();
@@ -952,6 +955,9 @@ public class MainActivity extends Activity {
                     m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
                     m.setTitle(q.indicativo);
                     if (casa != null) m.setSnippet(String.format(Locale.ROOT, "%,d km", Geo.km(casa, fp)).replace(',', ' '));   // debajo del indicativo
+                    String[] pq = Paises.de(this, q.indicativo, q.banda);
+                    Bitmap bq = pq == null ? null : Paises.bandera(this, pq[0]);
+                    if (bq != null) m.setImage(new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(bq, dp(36), dp(24), true)));   // bandera en el bocadillo
                     boolean el = q.uuid.equals(qsoElegido);
                     m.setIcon(punto(el ? AZUL : (q.confirmado() ? NARANJA : GRIS), el ? 18 : 11, false));
                     m.setOnMarkerClickListener((mk, mv) -> { elegirEnMapa(q, false); return true; });
