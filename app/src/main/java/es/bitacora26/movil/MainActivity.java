@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.4";
+    static final String VERSION = "0.5";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -94,7 +94,7 @@ public class MainActivity extends Activity {
     private String bandaSel, modoSel, tipoSel;   // tipoSel: HF o CB
     private EditText campoIndicativo;            // para poner lo dictado por voz
     // Estado de Mi LOG
-    private String filtroBanda = "TODOS", filtroPeriodo = "HOY", buscaLog = "";
+    private String filtroBanda = "TODOS", filtroPeriodo = "TODO", buscaLog = "";
     private boolean filtrosAbiertos = false;
     private String qsoElegido = null;
     // ON AIR
