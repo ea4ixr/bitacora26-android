@@ -454,6 +454,22 @@ public class MainActivity extends Activity {
         String banda = cb ? "CB" : bandaSel;
         if (cb && !java.util.Arrays.asList(MODOS_CB).contains(modoSel)) modoSel = "AM";
 
+        // Dónde va el contacto: bien visible arriba del todo (pulsando se cambia)
+        int act = prefs.getInt("actividad", 0);
+        String nomAct = act > 0 ? db.nombreActividad(act) : null;
+        LinearLayout franja = new LinearLayout(this);
+        franja.setOrientation(LinearLayout.VERTICAL);
+        franja.setPadding(dp(14), dp(10), dp(14), dp(10));
+        franja.setBackground(nomAct != null ? fondo(NARANJA, 0, 12) : fondo(Color.rgb(36, 52, 78), AZUL, 12));
+        franja.addView(texto(nomAct != null ? "APUNTANDO EN LA ACTIVIDAD" : "APUNTANDO EN EL LOG PRINCIPAL", 12, nomAct != null ? OSCURO : AZUL, true));
+        franja.addView(texto(nomAct != null ? nomAct + " · " + db.contar("actividad_numeral = ?", String.valueOf(act)) + " contactos"
+                : "Sin actividad", 18, nomAct != null ? OSCURO : TEXTO, true));
+        franja.addView(texto("Toca para cambiar", 11, nomAct != null ? OSCURO : GRIS, false));
+        franja.setOnClickListener(v -> mostrar("ACTIVIDADES"));
+        LinearLayout.LayoutParams pfr = new LinearLayout.LayoutParams(-1, -2);
+        pfr.bottomMargin = dp(10);
+        contenido.addView(franja, pfr);
+
         // HF / CB y ON AIR en la misma fila
         LinearLayout fila = new LinearLayout(this);
         fila.setOrientation(LinearLayout.HORIZONTAL);
@@ -629,12 +645,6 @@ public class MainActivity extends Activity {
         EditText coment = campo("Comentario", false, 16);
         contenido.addView(coment, separado(10));
 
-        int act = prefs.getInt("actividad", 0);
-        String nomAct = act > 0 ? db.nombreActividad(act) : null;
-        contenido.addView(rotulo("ACTIVIDAD"));
-        TextView tAct = texto(nomAct == null ? "LOG principal (cámbiala en Más → Mis actividades)" : nomAct, 15, nomAct == null ? GRIS : NARANJA, nomAct != null);
-        tAct.setOnClickListener(v -> mostrar("ACTIVIDADES"));
-        contenido.addView(tAct);
 
         Button guardar = boton("Guardar contacto", NARANJA, OSCURO);
         guardar.setTextSize(18);
