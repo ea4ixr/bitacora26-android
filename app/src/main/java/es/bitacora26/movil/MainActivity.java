@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.13";
+    static final String VERSION = "0.14";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -183,6 +183,7 @@ public class MainActivity extends Activity {
         super.onResume();
         ui.removeCallbacks(latido);
         ui.post(latido);
+        mirarActualizacion(false);
         ui.removeCallbacks(syncPeriodica);
         ui.postDelayed(syncPeriodica, System.currentTimeMillis() - prefs.getLong("ultimaSync", 0) > 60_000 ? 500 : 300_000);
     }
@@ -1220,12 +1221,39 @@ public class MainActivity extends Activity {
                 "Tu QTH en el mapa y las distancias", this::pedirLocator);
         opcionMas(prefs.getBoolean("verLocal", false) ? "Horas en hora local" : "Horas en UTC",
                 "Pulsa para cambiar. Se guardan siempre en UTC.", () -> { prefs.edit().putBoolean("verLocal", !prefs.getBoolean("verLocal", false)).apply(); mostrar("MAS"); });
+        opcionMas("Buscar actualización", "Versión " + VERSION + ". Se mira sola al abrir la app.", () -> mirarActualizacion(true));
         opcionMas("Acerca de Bitácora 26 móvil " + VERSION, "bitacora26.es · EA4IXR", () ->
                 new AlertDialog.Builder(this).setTitle("Bitácora 26 móvil " + VERSION)
                         .setMessage("Acompañante de Bitácora 26 para PC.\n\nLa hora se guarda siempre en UTC.\n\nMapa: © colaboradores de OpenStreetMap.\n\nbitacora26.es · EA4IXR")
                         .setPositiveButton("Vale", null)
                         .setNeutralButton("Abrir la web", (x, y) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://bitacora26.es"))))
                         .show());
+    }
+
+    /** ¿Hay versión nueva en bitacora26.es? Al abrir, como mucho cada 6 horas; desde Más, siempre. */
+    private void mirarActualizacion(boolean aMano) {
+        if (!aMano && System.currentTimeMillis() - prefs.getLong("mirarActualizacion", 0) < 6 * 3600_000L) return;
+        if (!hayRed) { if (aMano) Toast.makeText(this, "Sin conexión", Toast.LENGTH_SHORT).show(); return; }
+        prefs.edit().putLong("mirarActualizacion", System.currentTimeMillis()).apply();
+        fondo.execute(() -> {
+            String v = Actualizar.hayNueva();
+            ui.post(() -> {
+                if (v == null) { if (aMano) Toast.makeText(this, "Ya tienes la última versión (" + VERSION + ")", Toast.LENGTH_SHORT).show(); return; }
+                new AlertDialog.Builder(this).setTitle("Versión nueva: " + v)
+                        .setMessage("Tienes la " + VERSION + ". ¿Actualizar ahora? Tus contactos y ajustes se conservan.")
+                        .setPositiveButton("Actualizar", (d, w) -> {
+                            Toast.makeText(this, "Bajando la versión " + v + "…", Toast.LENGTH_SHORT).show();
+                            fondo.execute(() -> {
+                                java.io.File apk = Actualizar.bajar(this);
+                                ui.post(() -> {
+                                    if (apk == null) Toast.makeText(this, "No se ha podido bajar. Inténtalo luego.", Toast.LENGTH_LONG).show();
+                                    else Actualizar.instalar(this, apk);
+                                });
+                            });
+                        })
+                        .setNegativeButton("Luego", null).show();
+            });
+        });
     }
 
     /** Emparejar con el PC: se busca en la red y se escribe el código que enseña el PC. */
