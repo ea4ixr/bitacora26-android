@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.10";
+    static final String VERSION = "0.11";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -261,7 +261,7 @@ public class MainActivity extends Activity {
     };
 
     @Override public void onBackPressed() {
-        if ("ACTIVIDADES".equals(pantalla) || "CONFIRMACIONES".equals(pantalla)) mostrar("MAS");
+        if ("ACTIVIDADES".equals(pantalla) || "CONFIRMACIONES".equals(pantalla) || "SERVICIOS".equals(pantalla)) mostrar("MAS");
         else if (!"CONTACTO".equals(pantalla)) mostrar("CONTACTO");
         else super.onBackPressed();
     }
@@ -425,6 +425,7 @@ public class MainActivity extends Activity {
                 case "MAS": pantallaMas(); break;
                 case "ACTIVIDADES": pantallaActividades(); break;
                 case "CONFIRMACIONES": pantallaConfirmaciones(); break;
+                case "SERVICIOS": pantallaServicios(); break;
                 default: pantallaContacto();
             }
         }
@@ -432,7 +433,7 @@ public class MainActivity extends Activity {
     }
 
     private String pestanaDe(String p) {
-        if ("ACTIVIDADES".equals(p) || "CONFIRMACIONES".equals(p)) return "MAS";
+        if ("ACTIVIDADES".equals(p) || "CONFIRMACIONES".equals(p) || "SERVICIOS".equals(p)) return "MAS";
         return p;
     }
 
@@ -643,6 +644,13 @@ public class MainActivity extends Activity {
             }
         });
 
+        // Frecuencia (como en el PC); al escribirla se elige sola la banda
+        contenido.addView(rotulo("FRECUENCIA (MHZ)"));
+        EditText frec = campo(cb ? "27.265" : "7.105", false, 20);
+        frec.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        frec.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789.,"));
+        contenido.addView(frec);
+
         // Banda y modo (en CB la banda es CB y solo sus modos)
         LinearLayout cajaBanda = new LinearLayout(this);
         cajaBanda.setOrientation(LinearLayout.VERTICAL);
@@ -662,6 +670,15 @@ public class MainActivity extends Activity {
             cajaModo.addView(fichas(cb ? MODOS_CB : MODOS_HF, modoSel, x -> { modoSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
         };
         repintar[0].run();
+        frec.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable s) {
+                double f = Frecuencia.mhz(s.toString());
+                String b = Double.isNaN(f) ? null : Frecuencia.banda(f);
+                if (!cb && b != null && !"CB".equals(b) && !b.equals(bandaSel)) { bandaSel = b; repintar[0].run(); }
+            }
+        });
 
         LinearLayout rst = new LinearLayout(this);
         rst.setOrientation(LinearLayout.HORIZONTAL);
@@ -688,8 +705,16 @@ public class MainActivity extends Activity {
             String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
             if (!i.matches("[A-Z0-9/]{3,15}")) { ind.setError("Indicativo no válido"); return; }
             if (operador().isEmpty()) { pedirIndicativo(false); return; }
+            String ft = frec.getText().toString().trim();
+            double fm = Frecuencia.mhz(ft);
+            if (!ft.isEmpty() && Double.isNaN(fm)) { frec.setError("Frecuencia no válida (ejemplo: 7.105)"); return; }
+            if (!ft.isEmpty()) {
+                String bf = Frecuencia.banda(fm);
+                if (bf == null || !bf.equals(banda)) { frec.setError("Esa frecuencia no es de la banda " + banda); return; }
+            }
             Db.Qso q = new Db.Qso();
             q.indicativo = i;
+            q.freq = ft.isEmpty() ? "" : Frecuencia.texto(fm);
             // Hora del momento de guardar, siempre en UTC
             q.fecha = ahoraUtc("dd/MM/yyyy");
             q.hora = ahoraUtc("HH:mm");
@@ -941,7 +966,8 @@ public class MainActivity extends Activity {
             LinearLayout izq = new LinearLayout(this);
             izq.setOrientation(LinearLayout.VERTICAL);
             izq.addView(texto(q.indicativo, 15, q.confirmado() ? NARANJA : TEXTO, true));
-            StringBuilder det = new StringBuilder(q.banda + " · " + q.modo + " · " + q.fecha.substring(0, Math.min(5, q.fecha.length())) + " "
+            String fv = Frecuencia.adif(q.freq);
+            StringBuilder det = new StringBuilder(q.banda + (fv.isEmpty() ? "" : " · " + fv) + " · " + q.modo + " · " + q.fecha.substring(0, Math.min(5, q.fecha.length())) + " "
                     + horaParaVer(q.fecha, q.hora));
             if (q.nombre != null && !q.nombre.isEmpty()) det.append(" · ").append(q.nombre);
             if (q.qth != null && !q.qth.isEmpty()) det.append(" · ").append(q.qth);
@@ -1159,7 +1185,7 @@ public class MainActivity extends Activity {
         }
         List<String> act0 = servicios.activos();
         opcionMas("Servicios online", act0.isEmpty() ? "Llegan del PC al sincronizar (Mi Estación → Servicios online)"
-                : "Cada contacto sube solo a: " + String.join(", ", act0) + ". LoTW lo firma el PC.", this::verServicios);
+                : "Cada contacto sube solo a: " + String.join(", ", act0) + (servicios.delPc() ? ". LoTW lo firma el PC." : "."), () -> mostrar("SERVICIOS"));
         int ncb = db.tamListaCb();
         if (ncb > 0) opcionMas("Lista BANDA CIUDADANA: " + ncb + " indicativos", "Llega del PC: en CB pone solos el nombre y el QTH", () -> { });
         opcionMas("Confirmaciones", "LoTW, eQSL, QRZ.com y Bitácora 26 (llegan del PC)", () -> mostrar("CONFIRMACIONES"));
@@ -1228,27 +1254,95 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Lo que ha llegado del PC de cada servicio (sin enseñar contraseñas) y una prueba de la cuenta de QRZ.com. */
-    private void verServicios() {
-        String[][] lista = {{"QRZ.com (subir)", "QRZ_SUBIR_AUTO", "QRZ_API_KEY"}, {"eQSL", "EQSL_SUBIR_AUTO", "EQSL_USER"},
-                {"Club Log", "CLUBLOG_SUBIR_AUTO", "CLUBLOG_EMAIL"}, {"HRDLog", "HRDLOG_SUBIR_AUTO", "HRDLOG_USER"}, {"HamQTH", "HAMQTH_SUBIR_AUTO", "HAMQTH_USER"}};
-        StringBuilder t = new StringBuilder();
-        for (String[] l : lista) {
-            boolean activo = "1".equals(servicios.s(l[1]));
-            String cuenta = servicios.s(l[2]);
-            if (l[2].endsWith("API_KEY") && !cuenta.isEmpty()) cuenta = "clave API puesta";
-            t.append(l[0]).append(": ").append(activo ? "sube cada contacto" : "no sube").append(cuenta.isEmpty() ? " · sin cuenta" : " · " + cuenta).append("\n\n");
+    /**
+     * Servicios online. Emparejado con un PC: las cuentas son las del PC (se ven y se prueban aquí; se cambian en el PC).
+     * Sin PC: se ponen aquí, y cada una se puede probar.
+     */
+    private void pantallaServicios() {
+        contenido.addView(titulo("Servicios online"));
+        boolean pc = servicios.delPc();
+        org.json.JSONObject d = servicios.datos();
+        TextView nota = texto(pc ? "Las cuentas llegan de tu PC al sincronizar. Para cambiarlas: en el PC, Mi Estación → Servicios online. LoTW lo firma y lo sube el PC."
+                : "Pon aquí tus cuentas. Cada contacto que apuntes se subirá solo a los que marques. En CB no se sube nada. LoTW necesita el PC (TQSL).", 13, GRIS, false);
+        contenido.addView(nota);
+        // {título, clave de «sube solo», {etiqueta, clave, tipo (T texto, P contraseña)}...}
+        Object[][] lista = {
+                {"QRZ.com: buscar indicativos", null, new String[][]{{"Usuario", "BUSCAR_QRZ_USER", "T"}, {"Contraseña", "BUSCAR_QRZ_PWD", "P"}}},
+                {"QRZ.com: subir contactos", "QRZ_SUBIR_AUTO", new String[][]{{"API Key del logbook", "QRZ_API_KEY", "P"}, {"Indicativo forzado (opcional)", "QRZ_FORZAR_INDICATIVO", "T"}}},
+                {"eQSL", "EQSL_SUBIR_AUTO", new String[][]{{"Usuario", "EQSL_USER", "T"}, {"Contraseña", "EQSL_PWD", "P"}, {"QTH Nickname (opcional)", "EQSL_QTH_NICK", "T"}}},
+                {"Club Log", "CLUBLOG_SUBIR_AUTO", new String[][]{{"E-mail", "CLUBLOG_EMAIL", "T"}, {"Contraseña de aplicación", "CLUBLOG_PWD", "P"}, {"Indicativo", "CLUBLOG_CALL", "T"}}},
+                {"HRDLog", "HRDLOG_SUBIR_AUTO", new String[][]{{"Indicativo", "HRDLOG_USER", "T"}, {"Código de subida", "HRDLOG_CODE", "P"}}},
+                {"HamQTH", "HAMQTH_SUBIR_AUTO", new String[][]{{"Usuario", "HAMQTH_USER", "T"}, {"Contraseña", "HAMQTH_PWD", "P"}, {"Indicativo", "HAMQTH_CALL", "T"}}}};
+        Map<String, EditText> campos = new HashMap<>();
+        Map<String, boolean[]> marcas = new HashMap<>();
+        for (Object[] sv : lista) {
+            LinearLayout t = tarjeta();
+            t.addView(texto((String) sv[0], 16, NARANJA, true));
+            for (String[] c : (String[][]) sv[2]) {
+                t.addView(rotulo(c[0].toUpperCase(Locale.ROOT)));
+                String v = d.optString(c[1], "");
+                if (pc) {
+                    t.addView(texto(v.isEmpty() ? "(sin poner)" : "P".equals(c[2]) ? "••••••••" : v, 15, TEXTO, false));
+                } else {
+                    EditText e = campo(c[0], false, 15);
+                    e.setFilters(new InputFilter[0]);   // las contraseñas pueden llevar minúsculas
+                    e.setInputType(InputType.TYPE_CLASS_TEXT | ("P".equals(c[2]) ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+                    e.setText(v);
+                    t.addView(e);
+                    campos.put(c[1], e);
+                }
+            }
+            if (sv[1] != null) {
+                String clave = (String) sv[1];
+                boolean[] on = {"1".equals(d.optString(clave, ""))};
+                marcas.put(clave, on);
+                Button b = ficha(on[0] ? "Sube cada contacto: SÍ" : "Sube cada contacto: NO", on[0]);
+                if (!pc) b.setOnClickListener(v -> { on[0] = !on[0]; b.setText(on[0] ? "Sube cada contacto: SÍ" : "Sube cada contacto: NO");
+                    b.setBackground(on[0] ? fondo(NARANJA, 0, 10) : fondo(TARJETA, BORDE, 10)); b.setTextColor(on[0] ? OSCURO : TEXTO); });
+                t.addView(b, separado(8));
+            }
+            String titulo = (String) sv[0];
+            Runnable prueba = titulo.startsWith("QRZ.com: buscar") ? () -> probar("QRZ.com (buscar)", () -> qrz.configurado() ? qrz.probar() : "faltan el usuario o la contraseña")
+                    : titulo.startsWith("QRZ.com: subir") ? () -> probar("QRZ.com (subir)", servicios::probarQrzApi)
+                    : titulo.equals("eQSL") ? () -> probar("eQSL", servicios::probarEqsl)
+                    : titulo.equals("HamQTH") ? () -> probar("HamQTH", servicios::probarHamQth) : null;
+            if (prueba != null) {
+                Button bp = ficha("Probar", false);
+                bp.setOnClickListener(v -> {
+                    if (!pc) guardarServicios(campos, marcas, false);   // se prueba lo que está escrito
+                    prueba.run();
+                });
+                t.addView(bp, separado(6));
+            } else {
+                t.addView(texto("Se comprueba al subir el primer contacto (si falla, sale un aviso).", 12, GRIS, false));
+            }
+            contenido.addView(t, separado(10));
         }
-        t.append("LoTW: lo firma y lo sube el PC con TQSL.\n\n");
-        String uq = qrz.usuario();
-        t.append("Buscar indicativos: ").append(uq.isEmpty() ? (servicios.s("HAMQTH_USER").isEmpty() ? "sin cuenta de QRZ.com ni de HamQTH" : "con HamQTH (" + servicios.s("HAMQTH_USER") + ")")
-                : "con QRZ.com (" + uq + ")").append(". Nunca en CB.\n\nSe cambian en el PC: Mi Estación → Servicios online. Llegan al móvil al sincronizar.");
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Servicios online").setMessage(t.toString()).setPositiveButton("Vale", null);
-        if (!uq.isEmpty()) b.setNeutralButton("Probar QRZ.com", (d, w) -> fondo.execute(() -> {
-            String e = qrz.probar();
-            ui.post(() -> Toast.makeText(this, e == null ? "QRZ.com: la cuenta " + uq + " funciona" : "QRZ.com: " + e, Toast.LENGTH_LONG).show());
-        }));
-        b.show();
+        if (!pc) {
+            Button g = boton("Guardar", NARANJA, OSCURO);
+            g.setOnClickListener(v -> { guardarServicios(campos, marcas, true); mostrar("MAS"); });
+            contenido.addView(g, separado(14));
+        }
+    }
+
+    private void guardarServicios(Map<String, EditText> campos, Map<String, boolean[]> marcas, boolean avisar) {
+        try {
+            org.json.JSONObject d = new org.json.JSONObject();
+            for (Map.Entry<String, EditText> e : campos.entrySet()) d.put(e.getKey(), e.getValue().getText().toString().trim());
+            for (Map.Entry<String, boolean[]> e : marcas.entrySet()) d.put(e.getKey(), e.getValue()[0] ? "1" : "0");
+            servicios.guardarMovil(d);
+            if (avisar) Toast.makeText(this, "Cuentas guardadas", Toast.LENGTH_SHORT).show();
+        } catch (Exception ignored) { }
+    }
+
+    private interface Prueba { String hacer(); }
+
+    private void probar(String nombre, Prueba p) {
+        Toast.makeText(this, "Probando " + nombre + "…", Toast.LENGTH_SHORT).show();
+        fondo.execute(() -> {
+            String e = p.hacer();
+            ui.post(() -> Toast.makeText(this, nombre + (e == null ? ": funciona" : ": " + e), Toast.LENGTH_LONG).show());
+        });
     }
 
     private void olvidarPc(String eq) {

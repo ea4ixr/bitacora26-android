@@ -20,6 +20,7 @@ final class Adi {
                 campo(sb, "QSO_DATE", q.fecha.substring(6) + q.fecha.substring(3, 5) + q.fecha.substring(0, 2));
             if (q.hora != null && !q.hora.isEmpty()) campo(sb, "TIME_ON", q.hora.replace(":", "") + "00");
             campo(sb, "BAND", q.banda);
+            campo(sb, "FREQ", Frecuencia.adif(q.freq));
             if ("FT4".equalsIgnoreCase(q.modo)) { campo(sb, "MODE", "MFSK"); campo(sb, "SUBMODE", "FT4"); }
             else campo(sb, "MODE", q.modo);
             campo(sb, "RST_SENT", q.rstS);

@@ -25,6 +25,7 @@ final class Db extends SQLiteOpenHelper {
         // Confirmaciones que llegan del PC. Bits (los mismos que el PC): 1 = mandé mi QSL, 2 = me llegó su QSL (Bitácora 26),
         // 4 = eQSL, 8 = LoTW, 16 = QRZ.com, 32 = QSL en la carpeta. conf = con quién está confirmado en Bitácora 26.
         int qsl;
+        String freq;   // frecuencia como en el PC: «7,105,000» (MHz, con los miles de Hz)
         String conf;
         boolean confirmado() { return (qsl & (2 | 4 | 8 | 16 | 32)) != 0 || (conf != null && !conf.isEmpty()); }
     }
@@ -35,14 +36,14 @@ final class Db extends SQLiteOpenHelper {
         int contactos;
     }
 
-    Db(Context c) { super(c, "bitacora26_movil.db", null, 4); }
+    Db(Context c) { super(c, "bitacora26_movil.db", null, 5); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE qsos (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, indicativo TEXT, fecha TEXT, hora TEXT, "
                 + "banda TEXT, modo TEXT, rst_s TEXT, rst_r TEXT, nombre TEXT, qth TEXT, grid TEXT, comentario TEXT, "
                 + "actividad_numeral INTEGER DEFAULT 0, actividad TEXT DEFAULT '', operador TEXT, creado INTEGER)");
         db.execSQL("CREATE TABLE actividades (numeral INTEGER PRIMARY KEY, nombre TEXT, uuid TEXT, creado INTEGER)");
-        onUpgrade(db, 1, 4);
+        onUpgrade(db, 1, 5);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) {
@@ -64,6 +65,7 @@ final class Db extends SQLiteOpenHelper {
             db.execSQL("CREATE TABLE IF NOT EXISTS lista_cb (indicativo TEXT, nombre TEXT, qth TEXT)");
             db.execSQL("CREATE INDEX IF NOT EXISTS lista_cb_ind ON lista_cb (indicativo)");
         }
+        if (antes < 5) db.execSQL("ALTER TABLE qsos ADD COLUMN freq TEXT DEFAULT ''");
     }
 
     static String nuevoUuid() { return UUID.randomUUID().toString().replace("-", ""); }
@@ -83,6 +85,7 @@ final class Db extends SQLiteOpenHelper {
         v.put("nombre", q.nombre);
         v.put("qth", q.qth);
         v.put("grid", q.grid);
+        v.put("freq", q.freq == null ? "" : q.freq);
         v.put("comentario", q.comentario);
         v.put("actividad_numeral", q.actividadNumeral);
         v.put("actividad", q.actividad == null ? "" : q.actividad);
@@ -97,7 +100,7 @@ final class Db extends SQLiteOpenHelper {
     void borrar(long id) { getWritableDatabase().delete("qsos", "id = ?", new String[]{String.valueOf(id)}); }
 
     private static final String CAMPOS = "id, uuid, indicativo, fecha, hora, banda, modo, rst_s, rst_r, nombre, qth, grid, "
-            + "comentario, actividad_numeral, actividad, operador, COALESCE(qsl,0), COALESCE(conf,'')";
+            + "comentario, actividad_numeral, actividad, operador, COALESCE(qsl,0), COALESCE(conf,''), COALESCE(freq,'')";
     // Los más recientes primero: por fecha y hora (UTC), para que lo que llega del PC salga en su sitio
     private static final String ORDEN = " ORDER BY substr(fecha,7,4) DESC, substr(fecha,4,2) DESC, substr(fecha,1,2) DESC, hora DESC, id DESC";
 
@@ -158,7 +161,7 @@ final class Db extends SQLiteOpenHelper {
         q.id = c.getLong(0); q.uuid = c.getString(1); q.indicativo = c.getString(2); q.fecha = c.getString(3); q.hora = c.getString(4);
         q.banda = c.getString(5); q.modo = c.getString(6); q.rstS = c.getString(7); q.rstR = c.getString(8); q.nombre = c.getString(9);
         q.qth = c.getString(10); q.grid = c.getString(11); q.comentario = c.getString(12); q.actividadNumeral = c.getInt(13);
-        q.actividad = c.getString(14); q.operador = c.getString(15); q.qsl = c.getInt(16); q.conf = c.getString(17);
+        q.actividad = c.getString(14); q.operador = c.getString(15); q.qsl = c.getInt(16); q.conf = c.getString(17); q.freq = c.getString(18);
         return q;
     }
 
@@ -366,6 +369,7 @@ final class Db extends SQLiteOpenHelper {
         v.put("nombre", x.getOrDefault("nom", ""));
         v.put("qth", x.getOrDefault("qth", ""));
         v.put("grid", x.getOrDefault("grid", ""));
+        v.put("freq", x.getOrDefault("ftx", ""));
         v.put("comentario", x.getOrDefault("com", ""));
         String act = x.getOrDefault("act", "");
         v.put("act_uuid", act);

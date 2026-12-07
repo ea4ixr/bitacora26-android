@@ -30,8 +30,57 @@ final class Servicios {
 
     Servicios(SharedPreferences prefs) { this.prefs = prefs; }
 
-    private JSONObject datos() {
-        try { return new JSONObject(prefs.getString("servicios", "{}")); } catch (Exception e) { return new JSONObject(); }
+    /** Si el móvil está emparejado con un PC, las cuentas son las del PC (llegan al sincronizar); si no, las puestas en el móvil. */
+    boolean delPc() {
+        try { return new JSONObject(prefs.getString("wifiPcs", "{}")).length() > 0; } catch (Exception e) { return false; }
+    }
+
+    JSONObject datos() {
+        try { return new JSONObject(prefs.getString(delPc() ? "servicios" : "serviciosMovil", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    void guardarMovil(JSONObject d) { prefs.edit().putString("serviciosMovil", d.toString()).apply(); }
+
+    // ------------------------------------------------------------------ probar cada cuenta (null = funciona)
+
+    String probarQrzApi() {
+        String key = s("QRZ_API_KEY");
+        if (key.isEmpty()) return "falta la API Key";
+        try {
+            String b = enviar("https://logbook.qrz.com/api", formulario("KEY", key, "ACTION", "STATUS"))[1];
+            if (b.contains("RESULT=OK")) return null;
+            Matcher m = Pattern.compile("REASON=([^&]*)").matcher(b);
+            return m.find() ? URLDecoder.decode(m.group(1), "UTF-8") : recorta(b);
+        } catch (Exception e) { return "sin conexión con QRZ.com"; }
+    }
+
+    String probarEqsl() {
+        String usr = s("EQSL_USER"), pwd = datos().optString("EQSL_PWD", "");
+        if (usr.isEmpty() || pwd.isEmpty()) return "faltan el usuario o la contraseña";
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL("https://www.eqsl.cc/qslcard/DownloadInBox.cfm?UserName=" + URLEncoder.encode(usr, "UTF-8")
+                    + "&Password=" + URLEncoder.encode(pwd, "UTF-8") + "&RcvdSince=21000101").openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) { byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) bo.write(b, 0, n); }
+            String b = new String(bo.toByteArray(), StandardCharsets.UTF_8);
+            if (b.contains("No such Username/Password") || b.contains("Password incorrect")) return "usuario o contraseña incorrectos";
+            return null;
+        } catch (Exception e) { return "sin conexión con eQSL"; }
+    }
+
+    String probarHamQth() {
+        String u = s("HAMQTH_USER"), p = s("HAMQTH_PWD");
+        if (u.isEmpty() || p.isEmpty()) return "faltan el usuario o la contraseña";
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL("https://www.hamqth.com/xml.php?u=" + URLEncoder.encode(u, "UTF-8") + "&p=" + URLEncoder.encode(p, "UTF-8")).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) { byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) bo.write(b, 0, n); }
+            return new String(bo.toByteArray(), StandardCharsets.UTF_8).contains("<session_id>") ? null : "usuario o contraseña incorrectos";
+        } catch (Exception e) { return "sin conexión con HamQTH"; }
     }
 
     String s(String clave) { return datos().optString(clave, "").trim(); }
@@ -95,6 +144,7 @@ final class Servicios {
         if (h.length() == 4) h += "00";
         campo.accept("TIME_ON", h);
         campo.accept("BAND", q.banda.toLowerCase(Locale.ROOT));
+        campo.accept("FREQ", Frecuencia.adif(q.freq));
         String modo = q.modo.toUpperCase(Locale.ROOT);
         if (modo.equals("LSB") || modo.equals("USB")) { campo.accept("MODE", "SSB"); campo.accept("SUBMODE", modo); }
         else if (modo.equals("FT4")) { campo.accept("MODE", "MFSK"); campo.accept("SUBMODE", "FT4"); }
