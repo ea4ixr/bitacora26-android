@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.9";
+    static final String VERSION = "0.10";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -138,6 +138,7 @@ public class MainActivity extends Activity {
         barra.setPadding(dp(2), dp(4), dp(2), dp(6));
         raiz.addView(barra, new LinearLayout.LayoutParams(-1, -2));
         setContentView(raiz);
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
         vigilarRed();
         if (operador().isEmpty()) pedirIndicativo(true);
@@ -324,6 +325,11 @@ public class MainActivity extends Activity {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setBackground(fondo(fondo, 0, 14));
         b.setMinHeight(dp(52));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setStateListAnimator(null);   // sin la sombra de Android, que tapaba el borde
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(4), 0, dp(4), 0);
         return b;
     }
 
@@ -366,6 +372,7 @@ public class MainActivity extends Activity {
             if (i % 5 == 0) {
                 fila = new LinearLayout(this);
                 fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setBaselineAligned(false);
                 todo.addView(fila, separado(i == 0 ? 0 : 6));
             }
             String o = opciones[i];
@@ -478,9 +485,9 @@ public class MainActivity extends Activity {
         franja.setOrientation(LinearLayout.VERTICAL);
         franja.setPadding(dp(14), dp(10), dp(14), dp(10));
         franja.setBackground(nomAct != null ? fondo(NARANJA, 0, 12) : fondo(Color.rgb(36, 52, 78), AZUL, 12));
-        franja.addView(texto(nomAct != null ? "APUNTANDO EN LA ACTIVIDAD" : "APUNTANDO EN EL LOG PRINCIPAL", 12, nomAct != null ? OSCURO : AZUL, true));
+        franja.addView(texto(nomAct != null ? "APUNTANDO EN LA ACTIVIDAD" : "APUNTANDO EN", 12, nomAct != null ? OSCURO : AZUL, true));
         franja.addView(texto(nomAct != null ? nomAct + " · " + db.contar("actividad_numeral = ?", String.valueOf(act)) + " contactos"
-                : "Sin actividad", 18, nomAct != null ? OSCURO : TEXTO, true));
+                : "LOG PRINCIPAL", 18, nomAct != null ? OSCURO : TEXTO, true));
         franja.addView(texto("Toca para cambiar", 11, nomAct != null ? OSCURO : GRIS, false));
         franja.setOnClickListener(v -> mostrar("ACTIVIDADES"));
         LinearLayout.LayoutParams pfr = new LinearLayout.LayoutParams(-1, -2);
@@ -490,6 +497,7 @@ public class MainActivity extends Activity {
         // HF / CB y ON AIR en la misma fila
         LinearLayout fila = new LinearLayout(this);
         fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setBaselineAligned(false);
         fila.setGravity(Gravity.CENTER_VERTICAL);
         for (String t : new String[]{"HF", "CB"}) {
             Button b = ficha(t, t.equals(tipoSel));
@@ -514,6 +522,7 @@ public class MainActivity extends Activity {
         contenido.addView(rotulo("INDICATIVO · ESCRÍBELO O DÍCTALO"));
         LinearLayout filaInd = new LinearLayout(this);
         filaInd.setOrientation(LinearLayout.HORIZONTAL);
+        filaInd.setBaselineAligned(false);
         EditText ind = campo(cb ? "30AB123" : "EA1XYZ", false, 26);
         ind.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         ind.setTextColor(NARANJA);
@@ -545,6 +554,10 @@ public class MainActivity extends Activity {
         txtPais.addView(sub);
         tarjPais.addView(txtPais, new LinearLayout.LayoutParams(0, -2, 1));
         tarjPais.setVisibility(View.GONE);   // sale al escribir el indicativo
+        tarjPais.setOnClickListener(v -> {   // al pulsarla, la página de ese indicativo en QRZ.com (en CB no)
+            String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
+            if (!cb && i.length() >= 3) abrirQrz(i);
+        });
         contenido.addView(tarjPais, separado(10));
 
         EditText nombre = campo("Nombre", false, 16), qth = campo("QTH (ciudad)", false, 16), grid = campo("Locator (si lo sabes)", false, 15);
@@ -652,6 +665,7 @@ public class MainActivity extends Activity {
 
         LinearLayout rst = new LinearLayout(this);
         rst.setOrientation(LinearLayout.HORIZONTAL);
+        rst.setBaselineAligned(false);
         EditText rs = campo("RST enviado", true, 20), rr = campo("RST recibido", true, 20);
         rs.setText("59");
         rr.setText("59");
@@ -705,7 +719,9 @@ public class MainActivity extends Activity {
             mostrar("CONTACTO");   // formulario limpio para el siguiente
         });
         contenido.addView(guardar, separado(18));
-        ind.requestFocus();
+        // El teclado no sale solo al abrir: sale al tocar el indicativo
+        contenido.setFocusableInTouchMode(true);
+        contenido.requestFocus();
     }
 
     // ------------------------------------------------------------------ dictar el indicativo por voz
@@ -814,6 +830,7 @@ public class MainActivity extends Activity {
         // Fila de arriba: Filtros, resumen, leyenda y el botón ⋮
         LinearLayout arriba = new LinearLayout(this);
         arriba.setOrientation(LinearLayout.HORIZONTAL);
+        arriba.setBaselineAligned(false);
         arriba.setGravity(Gravity.CENTER_VERTICAL);
         Button bFiltros = ficha(filtrosAbiertos ? "Ocultar filtros" : "Filtros", false);
         if (filtrosAbiertos) bFiltros.setBackground(fondo(TARJETA, NARANJA, 10));
@@ -838,6 +855,7 @@ public class MainActivity extends Activity {
             panel.addView(busca);
             LinearLayout fb = new LinearLayout(this);
             fb.setOrientation(LinearLayout.HORIZONTAL);
+            fb.setBaselineAligned(false);
             for (String t : new String[]{"TODOS", "HF", "CB"}) {
                 Button b = ficha(t, t.equals(filtroBanda));
                 b.setOnClickListener(v -> { filtroBanda = t; mostrar("LOG"); });
@@ -847,6 +865,7 @@ public class MainActivity extends Activity {
             panel.addView(fb, separado(8));
             LinearLayout fp = new LinearLayout(this);
             fp.setOrientation(LinearLayout.HORIZONTAL);
+            fp.setBaselineAligned(false);
             String[][] ps = {{"HOY", "Hoy"}, {"ACT", "Esta actividad"}, {"TODO", "Todo"}};
             for (String[] t : ps) {
                 Button b = ficha(t[1], t[0].equals(filtroPeriodo));
@@ -914,6 +933,7 @@ public class MainActivity extends Activity {
         for (Db.Qso q : qs) {
             LinearLayout fila = new LinearLayout(this);
             fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setBaselineAligned(false);
             fila.setGravity(Gravity.CENTER_VERTICAL);
             fila.setPadding(dp(12), dp(8), dp(12), dp(8));
             boolean elegido = q.uuid != null && q.uuid.equals(qsoElegido);
