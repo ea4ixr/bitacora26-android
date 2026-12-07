@@ -36,14 +36,14 @@ final class Db extends SQLiteOpenHelper {
         int contactos;
     }
 
-    Db(Context c) { super(c, "bitacora26_movil.db", null, 5); }
+    Db(Context c) { super(c, "bitacora26_movil.db", null, 6); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE qsos (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, indicativo TEXT, fecha TEXT, hora TEXT, "
                 + "banda TEXT, modo TEXT, rst_s TEXT, rst_r TEXT, nombre TEXT, qth TEXT, grid TEXT, comentario TEXT, "
                 + "actividad_numeral INTEGER DEFAULT 0, actividad TEXT DEFAULT '', operador TEXT, creado INTEGER)");
         db.execSQL("CREATE TABLE actividades (numeral INTEGER PRIMARY KEY, nombre TEXT, uuid TEXT, creado INTEGER)");
-        onUpgrade(db, 1, 5);
+        onUpgrade(db, 1, 6);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) {
@@ -66,6 +66,8 @@ final class Db extends SQLiteOpenHelper {
             db.execSQL("CREATE INDEX IF NOT EXISTS lista_cb_ind ON lista_cb (indicativo)");
         }
         if (antes < 5) db.execSQL("ALTER TABLE qsos ADD COLUMN freq TEXT DEFAULT ''");
+        // Todo lo que cambia aquí o llega de fuera, para pasárselo a otro móvil o tablet emparejado con este (Central)
+        if (antes < 6) db.execSQL("CREATE TABLE IF NOT EXISTS cola_pares (id INTEGER PRIMARY KEY AUTOINCREMENT, linea TEXT, dev TEXT)");
     }
 
     static String nuevoUuid() { return UUID.randomUUID().toString().replace("-", ""); }
@@ -210,6 +212,19 @@ final class Db extends SQLiteOpenHelper {
         }
     }
 
+    /** La lista BANDA CIUDADANA de aquí, para pasársela a otro aparato: [[indicativo, nombre, qth], ...]. */
+    org.json.JSONArray listaCb() {
+        org.json.JSONArray r = new org.json.JSONArray();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT indicativo, nombre, qth FROM lista_cb ORDER BY indicativo", null)) {
+            while (c.moveToNext()) {
+                org.json.JSONArray f = new org.json.JSONArray();
+                f.put(c.getString(0)); f.put(c.getString(1)); f.put(c.getString(2));
+                r.put(f);
+            }
+        }
+        return r;
+    }
+
     int tamListaCb() {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM lista_cb", null)) { return c.moveToFirst() ? c.getInt(0) : 0; }
     }
@@ -277,7 +292,39 @@ final class Db extends SQLiteOpenHelper {
         ContentValues v = new ContentValues();
         v.put("linea", linea);
         getWritableDatabase().insert("pendientes", null, v);
+        alColaPares(linea);
     }
+
+    /** Lo apunta también para los móviles o tablets emparejados con este (si hay alguno). */
+    void alColaPares(String linea) {
+        try {
+            if (!hayPares) return;
+            ContentValues v = new ContentValues();
+            v.put("linea", linea);
+            v.put("dev", Nube.decodificar(linea).getOrDefault("dev", ""));
+            getWritableDatabase().insert("cola_pares", null, v);
+        } catch (Exception ignored) { }
+    }
+
+    /** Lo pone Central: si no hay ningún móvil o tablet emparejado con este, no se guarda nada en la cola. */
+    static volatile boolean hayPares = false;
+
+    /** Líneas de la cola posteriores a «desde», sin las que hizo ese mismo aparato: {id, linea}. */
+    List<Object[]> colaPares(long desde, String excluirDev, int limite) {
+        List<Object[]> r = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT id, linea FROM cola_pares WHERE id > ? AND COALESCE(dev,'') <> ? ORDER BY id LIMIT " + limite,
+                new String[]{String.valueOf(desde), excluirDev})) {
+            while (c.moveToNext()) r.add(new Object[]{c.getLong(0), c.getString(1)});
+        }
+        return r;
+    }
+
+    long maxColaPares() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(MAX(id),0) FROM cola_pares", null)) { return c.moveToFirst() ? c.getLong(0) : 0; }
+    }
+
+    /** Ya lo tienen todos los emparejados: fuera de la cola. */
+    void limpiarColaPares(long hasta) { getWritableDatabase().delete("cola_pares", "id <= ?", new String[]{String.valueOf(hasta)}); }
 
     List<Object[]> pendientes() {
         List<Object[]> r = new ArrayList<>();
@@ -328,6 +375,8 @@ final class Db extends SQLiteOpenHelper {
                 SortedMap<String, String> x = Nube.decodificar(m.getOrDefault("d", ""));
                 if ("QSO".equals(tipo)) { if (aplicarQso(db, k, borrar, f, x)) n++; }
                 else if ("ACT".equals(tipo)) { aplicarActividad(db, k, borrar, x); n++; }
+                else continue;
+                try { alColaPares(Nube.codificar(m)); } catch (Exception ignored) { }   // también para los emparejados con este
             }
             // Contactos que llegaron antes que su actividad
             db.execSQL("UPDATE qsos SET actividad_numeral = (SELECT a.numeral FROM actividades a WHERE a.uuid = qsos.act_uuid), "

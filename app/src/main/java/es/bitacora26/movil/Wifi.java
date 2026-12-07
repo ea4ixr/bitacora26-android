@@ -92,7 +92,7 @@ final class Wifi {
 
     // ------------------------------------------------------------------ cifrado (igual que el PC)
 
-    private static byte[] claveDeCodigo(String cod, byte[] sal) throws Exception {
+    static byte[] claveDeCodigo(String cod, byte[] sal) throws Exception {
         String c = cod.toUpperCase().replaceAll("[^A-Z0-9]", "");
         SecretKeyFactory f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
         return f.generateSecret(new PBEKeySpec(c.toCharArray(), sal, 120_000, 256)).getEncoded();

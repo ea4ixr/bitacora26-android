@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.11";
+    static final String VERSION = "0.12";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     private Nube nube;
     private Qrz qrz;
     private Wifi wifi;
+    private Central central;
     private Servicios servicios;
     private final java.util.concurrent.ExecutorService hiloServicios = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ExecutorService fondo = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -112,6 +113,8 @@ public class MainActivity extends Activity {
         qrz = new Qrz(prefs);
         wifi = new Wifi(prefs, db, nube);
         servicios = new Servicios(prefs);
+        central = new Central(this, prefs, db, nube, this::operador);
+        if (central.pares().length() > 0) central.encender();   // otro móvil o tablet emparejado con este: se le atiende
         tipoSel = prefs.getString("tipo", "HF");
         bandaSel = prefs.getString("banda", "40m");
         if ("CB".equals(bandaSel)) { bandaSel = "40m"; tipoSel = "CB"; }
@@ -1179,9 +1182,19 @@ public class MainActivity extends Activity {
             opcionMas("Sincronizar ahora con el PC", (estadoSync.isEmpty() ? "Por el WiFi de casa, sin servidor" : estadoSync) + (pend > 0 ? " · " + pend + " sin enviar" : ""), () -> sincronizar(true));
             java.util.Iterator<String> it = wifi.pcs().keys();
             while (it.hasNext()) { String eq = it.next(); opcionMas("Emparejado con " + eq, "Pulsa para olvidar este PC", () -> olvidarPc(eq)); }
-            opcionMas("Emparejar con otro PC por WiFi", "Por ejemplo, el portátil del campo", this::emparejarWifi);
+            opcionMas("Emparejar con otro PC, móvil o tablet", "Por ejemplo, el portátil del campo o tu tablet", this::emparejarWifi);
         } else {
-            opcionMas("Emparejar con el PC por WiFi", "Una sola vez, con el código que sale en el PC" + (pend > 0 ? " · " + pend + " sin enviar" : ""), this::emparejarWifi);
+            opcionMas("Emparejar con el PC, móvil o tablet por WiFi", "Una sola vez, con el código que sale en el otro" + (pend > 0 ? " · " + pend + " sin enviar" : ""), this::emparejarWifi);
+        }
+        contenido.addView(rotulo("OTRO MÓVIL O TABLET CON ESTE (SIN PC)"));
+        opcionMas("Dejar que se empareje otro móvil o tablet", "Sale un código: escríbelo en el otro aparato", this::recibirPar);
+        java.util.Iterator<String> itp = central.pares().keys();
+        while (itp.hasNext()) {
+            String id = itp.next();
+            String nom = central.pares().optJSONObject(id).optString("nombre", id);
+            opcionMas("Se sincroniza con este: " + nom, "Pulsa para dejar de sincronizar con él", () -> new AlertDialog.Builder(this).setTitle("Quitar " + nom)
+                    .setMessage(nom + " dejará de sincronizar con este aparato. Sus contactos se quedan donde están.")
+                    .setPositiveButton("Quitar", (d, w) -> { central.quitar(id); mostrar("MAS"); }).setNegativeButton("Cancelar", null).show());
         }
         List<String> act0 = servicios.activos();
         opcionMas("Servicios online", act0.isEmpty() ? "Llegan del PC al sincronizar (Mi Estación → Servicios online)"
@@ -1221,6 +1234,8 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "Buscando el PC en la red…", Toast.LENGTH_SHORT).show();
         fondo.execute(() -> {
             List<String> vistos = Wifi.buscar();
+            String yo = central.direccion();
+            vistos.removeIf(v -> v.startsWith(yo + "|"));   // este mismo aparato no
             ui.post(() -> {
                 EditText ip = campo("Dirección del PC (192.168.1.20)", false, 16);
                 ip.setFilters(new InputFilter[0]);
@@ -1228,9 +1243,9 @@ public class MainActivity extends Activity {
                 if (!vistos.isEmpty()) ip.setText(vistos.get(0).substring(0, vistos.get(0).indexOf('|')));
                 EditText cod = campo("Código del PC (ABCD-EFGH)", false, 20);
                 TextView nota = texto((vistos.isEmpty()
-                        ? "No he encontrado el PC solo. Escribe la dirección que sale en la ventana del PC.\n\n"
-                        : "PC encontrado: " + vistos.get(0).substring(vistos.get(0).indexOf('|') + 1) + ".\n\n")
-                        + "En el PC: Sincronizar mis ordenadores → Móvil por WiFi. Escribe aquí el código que sale.", 12, Color.GRAY, false);
+                        ? "No lo he encontrado solo. Escribe la dirección que sale en el otro (en la ventana del código).\n\n"
+                        : "Encontrado: " + vistos.get(0).substring(vistos.get(0).indexOf('|') + 1) + ".\n\n")
+                        + "En el PC: Sincronizar mis ordenadores → Móvil por WiFi. En otro móvil o tablet: Más → Dejar que se empareje otro móvil o tablet. Escribe aquí el código que sale.", 12, Color.GRAY, false);
                 new AlertDialog.Builder(this).setTitle("Emparejar con el PC").setView(caja(nota, ip, cod))
                         .setPositiveButton("Emparejar", (d, w) -> {
                             String dir = ip.getText().toString().trim(), c = cod.getText().toString().trim();
@@ -1343,6 +1358,32 @@ public class MainActivity extends Activity {
             String e = p.hacer();
             ui.post(() -> Toast.makeText(this, nombre + (e == null ? ": funciona" : ": " + e), Toast.LENGTH_LONG).show());
         });
+    }
+
+    /** Este aparato hace de «PC» para otro móvil o tablet: enseña un código mientras la ventana está abierta. */
+    private void recibirPar() {
+        if (!hayRed) { Toast.makeText(this, "Conéctate al WiFi (el mismo que el otro aparato)", Toast.LENGTH_LONG).show(); return; }
+        String error = central.encender();
+        if (error != null) { Toast.makeText(this, "No se puede: " + error, Toast.LENGTH_LONG).show(); return; }
+        String cod = Central.nuevoCodigo();
+        central.codigo = cod;
+        TextView grande = texto(cod, 34, NARANJA, true);
+        grande.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        grande.setGravity(Gravity.CENTER);
+        String ip = central.direccion();
+        TextView nota = texto("En el otro aparato: Más → Emparejar con el PC, móvil o tablet por WiFi, y escribe este código."
+                + (ip.isEmpty() ? "" : "\n\nSi no encuentra este solo, su dirección es " + ip + ".")
+                + "\n\nLos dos tienen que estar en la misma red y con Bitácora 26 abierto para sincronizarse.", 13, Color.GRAY, false);
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Emparejar otro móvil o tablet").setView(caja(grande, nota))
+                .setPositiveButton("Cerrar", null).create();
+        central.alEmparejar = () -> ui.post(() -> { grande.setText("¡Emparejado!"); grande.setTextColor(VERDE); });
+        dlg.setOnDismissListener(x -> {
+            central.codigo = null;
+            central.alEmparejar = null;
+            if (central.pares().length() == 0) central.apagar();
+            mostrar("MAS");
+        });
+        dlg.show();
     }
 
     private void olvidarPc(String eq) {
