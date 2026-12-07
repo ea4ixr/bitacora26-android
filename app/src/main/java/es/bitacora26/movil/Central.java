@@ -272,6 +272,18 @@ final class Central {
                     db.getWritableDatabase().insert("pendientes", null, v);
                 }
             }
+            // 1b. Cuentas de los servicios cambiadas en el otro aparato: aquí (y al PC, si este tiene uno)
+            JSONObject cam = d.optJSONObject("cambios");
+            if (cam != null && cam.length() > 0) {
+                Servicios sv = new Servicios(prefs);
+                JSONObject nuevos = sv.datos();
+                for (Iterator<String> it = cam.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    if (k.contains("LOTW")) continue;
+                    nuevos.put(k, cam.optString(k, ""));
+                }
+                sv.guardar(nuevos);
+            }
             // 2. Lo que se lleva: todo la primera vez; luego lo de la cola desde su último «recibido»
             long ack = d.optLong("ack", 0);
             if (ack > par.optLong("cursor", 0)) par.put("cursor", ack);

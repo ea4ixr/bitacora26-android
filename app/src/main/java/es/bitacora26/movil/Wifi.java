@@ -229,6 +229,8 @@ final class Wifi {
             d.put("lineas", lineas);
             d.put("completo", completo);
             d.put("hashcb", prefs.getString("hashCb", ""));
+            JSONObject cambios = new Servicios(prefs).cambiosPendientes();
+            if (cambios.length() > 0) d.put("cambios", cambios);   // cuentas cambiadas en este aparato
             JSONObject p = new JSONObject();
             p.put("id", nube.marca());
             p.put("c", cifrar(clave, d.toString()));
@@ -238,6 +240,7 @@ final class Wifi {
             if (cod != 200) throw new Exception(r.optString("error", "El PC no contesta bien (" + cod + ")"));
             JSONObject x = new JSONObject(descifrar(clave, r.getString("c")));
             db.quitarPendientes(ids);   // ya están en el PC
+            if (cambios.length() > 0) new Servicios(prefs).cambiosEntregados();
             res.enviados += ids.size();
             // Lo que trae el PC: contactos, actividades y confirmaciones
             JSONArray ls = x.optJSONArray("lineas");

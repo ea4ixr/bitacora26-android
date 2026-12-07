@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.12";
+    static final String VERSION = "0.13";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -1277,7 +1277,7 @@ public class MainActivity extends Activity {
         contenido.addView(titulo("Servicios online"));
         boolean pc = servicios.delPc();
         org.json.JSONObject d = servicios.datos();
-        TextView nota = texto(pc ? "Las cuentas llegan de tu PC al sincronizar. Para cambiarlas: en el PC, Mi Estación → Servicios online. LoTW lo firma y lo sube el PC."
+        TextView nota = texto(pc ? "Son las mismas cuentas que en el aparato con el que estás emparejado (PC o tablet). Si cambias algo aquí, se cambia también allí al sincronizar. Cada contacto se sube solo a los que tengan «SÍ». LoTW lo firma y lo sube el PC."
                 : "Pon aquí tus cuentas. Cada contacto que apuntes se subirá solo a los que marques. En CB no se sube nada. LoTW necesita el PC (TQSL).", 13, GRIS, false);
         contenido.addView(nota);
         // {título, clave de «sube solo», {etiqueta, clave, tipo (T texto, P contraseña)}...}
@@ -1296,9 +1296,7 @@ public class MainActivity extends Activity {
             for (String[] c : (String[][]) sv[2]) {
                 t.addView(rotulo(c[0].toUpperCase(Locale.ROOT)));
                 String v = d.optString(c[1], "");
-                if (pc) {
-                    t.addView(texto(v.isEmpty() ? "(sin poner)" : "P".equals(c[2]) ? "••••••••" : v, 15, TEXTO, false));
-                } else {
+                {
                     EditText e = campo(c[0], false, 15);
                     e.setFilters(new InputFilter[0]);   // las contraseñas pueden llevar minúsculas
                     e.setInputType(InputType.TYPE_CLASS_TEXT | ("P".equals(c[2]) ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
@@ -1312,7 +1310,7 @@ public class MainActivity extends Activity {
                 boolean[] on = {"1".equals(d.optString(clave, ""))};
                 marcas.put(clave, on);
                 Button b = ficha(on[0] ? "Sube cada contacto: SÍ" : "Sube cada contacto: NO", on[0]);
-                if (!pc) b.setOnClickListener(v -> { on[0] = !on[0]; b.setText(on[0] ? "Sube cada contacto: SÍ" : "Sube cada contacto: NO");
+                b.setOnClickListener(v -> { on[0] = !on[0]; b.setText(on[0] ? "Sube cada contacto: SÍ" : "Sube cada contacto: NO");
                     b.setBackground(on[0] ? fondo(NARANJA, 0, 10) : fondo(TARJETA, BORDE, 10)); b.setTextColor(on[0] ? OSCURO : TEXTO); });
                 t.addView(b, separado(8));
             }
@@ -1324,7 +1322,7 @@ public class MainActivity extends Activity {
             if (prueba != null) {
                 Button bp = ficha("Probar", false);
                 bp.setOnClickListener(v -> {
-                    if (!pc) guardarServicios(campos, marcas, false);   // se prueba lo que está escrito
+                    guardarServicios(campos, marcas, false);   // se prueba lo que está escrito
                     prueba.run();
                 });
                 t.addView(bp, separado(6));
@@ -1333,11 +1331,13 @@ public class MainActivity extends Activity {
             }
             contenido.addView(t, separado(10));
         }
-        if (!pc) {
-            Button g = boton("Guardar", NARANJA, OSCURO);
-            g.setOnClickListener(v -> { guardarServicios(campos, marcas, true); mostrar("MAS"); });
-            contenido.addView(g, separado(14));
-        }
+        Button g = boton("Guardar", NARANJA, OSCURO);
+        g.setOnClickListener(v -> {
+            guardarServicios(campos, marcas, true);
+            if (pc) sincronizar(false);   // que llegue ya al PC (o a la tablet) si está en la red
+            mostrar("MAS");
+        });
+        contenido.addView(g, separado(14));
     }
 
     private void guardarServicios(Map<String, EditText> campos, Map<String, boolean[]> marcas, boolean avisar) {
@@ -1345,7 +1345,7 @@ public class MainActivity extends Activity {
             org.json.JSONObject d = new org.json.JSONObject();
             for (Map.Entry<String, EditText> e : campos.entrySet()) d.put(e.getKey(), e.getValue().getText().toString().trim());
             for (Map.Entry<String, boolean[]> e : marcas.entrySet()) d.put(e.getKey(), e.getValue()[0] ? "1" : "0");
-            servicios.guardarMovil(d);
+            servicios.guardar(d);
             if (avisar) Toast.makeText(this, "Cuentas guardadas", Toast.LENGTH_SHORT).show();
         } catch (Exception ignored) { }
     }

@@ -39,7 +39,30 @@ final class Servicios {
         try { return new JSONObject(prefs.getString(delPc() ? "servicios" : "serviciosMovil", "{}")); } catch (Exception e) { return new JSONObject(); }
     }
 
-    void guardarMovil(JSONObject d) { prefs.edit().putString("serviciosMovil", d.toString()).apply(); }
+    /**
+     * Guarda lo cambiado aquí. Sin PC (ni tablet que haga de PC): solo en este aparato. Emparejado: se usa ya aquí y se
+     * manda al PC en la siguiente sincronización (y del PC a sus otros ordenadores).
+     */
+    void guardar(JSONObject nuevos) {
+        try {
+            if (!delPc()) { prefs.edit().putString("serviciosMovil", nuevos.toString()).apply(); return; }
+            JSONObject actual = datos(), cambios = new JSONObject(prefs.getString("serviciosCambios", "{}"));
+            for (java.util.Iterator<String> it = nuevos.keys(); it.hasNext(); ) {
+                String k = it.next(), v = nuevos.optString(k, "");
+                if (v.equals(actual.optString(k, ""))) continue;
+                actual.put(k, v);
+                cambios.put(k, v);
+            }
+            prefs.edit().putString("servicios", actual.toString()).putString("serviciosCambios", cambios.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Lo cambiado aquí que aún no ha llegado al PC (o al aparato que hace de PC). */
+    JSONObject cambiosPendientes() {
+        try { return new JSONObject(prefs.getString("serviciosCambios", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    void cambiosEntregados() { prefs.edit().putString("serviciosCambios", "{}").apply(); }
 
     // ------------------------------------------------------------------ probar cada cuenta (null = funciona)
 
