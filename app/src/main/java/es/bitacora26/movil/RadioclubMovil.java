@@ -1,0 +1,357 @@
+package es.bitacora26.movil;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.util.Base64;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import java.util.SortedMap;
+
+/**
+ * El radioclub en el móvil (primera parte, SOLO VER): LOG Radioclub y actividades del radioclub.
+ *
+ * Lee los mismos archivos que los ordenadores del radioclub, con la cuenta de Bitácora 26 del móvil.
+ * No escribe NADA en el radioclub: no puede estropear nada de lo que ya hay.
+ * Va en su propia base de datos (radioclub.db), aparte del LOG del móvil.
+ */
+final class RadioclubMovil extends SQLiteOpenHelper {
+
+    /** Igual que en el PC (Radioclub.java, CARPETA_SYNC). */
+    static final String CARPETA_SYNC = "Bitacora 26 - radioclub";
+    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC"));
+
+    /** Cómo está el radioclub en este móvil. */
+    static final String SIN_CUENTA = "SIN_CUENTA", SIN_RADIOCLUB = "SIN_RADIOCLUB", QUITADO = "QUITADO",
+            OTRO = "OTRO", LISTO = "LISTO";
+
+    private final Nube nube;
+
+    RadioclubMovil(Context c, Nube nube) {
+        super(c, "radioclub.db", null, 1);
+        this.nube = nube;
+    }
+
+    @Override public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE conf (k TEXT PRIMARY KEY, v TEXT)");
+        db.execSQL("CREATE TABLE leido (archivo TEXT PRIMARY KEY, pos INTEGER)");
+        db.execSQL("CREATE TABLE qso (uuid TEXT PRIMARY KEY, f INTEGER, del INTEGER, orden TEXT, fecha TEXT, hora TEXT, ind TEXT, "
+                + "banda TEXT, modo TEXT, op TEXT, est TEXT, act TEXT, freq TEXT, rsts TEXT, rstr TEXT, nom TEXT, qth TEXT, grid TEXT, puntos TEXT, com TEXT)");
+        db.execSQL("CREATE INDEX qso_act ON qso (act)");
+        db.execSQL("CREATE INDEX qso_orden ON qso (orden)");
+        db.execSQL("CREATE TABLE act (uuid TEXT PRIMARY KEY, f INTEGER, del INTEGER, nombre TEXT, tipo TEXT, indrc TEXT, fecha TEXT, banda TEXT, modo TEXT, creador TEXT)");
+        db.execSQL("CREATE TABLE rc (k TEXT PRIMARY KEY, f INTEGER, d TEXT)");
+    }
+
+    @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) { }
+
+    // ------------------------------------------------------------------ configuración
+
+    String conf(String k) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT v FROM conf WHERE k = ?", new String[]{k})) {
+            return c.moveToFirst() ? c.getString(0) : "";
+        }
+    }
+
+    private void ponerConf(SQLiteDatabase db, String k, String v) {
+        ContentValues cv = new ContentValues();
+        cv.put("k", k); cv.put("v", v == null ? "" : v);
+        db.insertWithOnConflict("conf", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    String estado() { String e = conf("estado"); return e.isEmpty() ? SIN_RADIOCLUB : e; }
+
+    /** Nombre del radioclub: el de sus datos (los que pone el PC Radioclub) o, si aún no han llegado, el de la invitación. */
+    String nombre() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT d FROM rc WHERE k = 'RC'", null)) {
+            if (c.moveToFirst()) {
+                String n = LineasRc.decodificar(c.getString(0)).get("RADIOCLUB_NOMBRE");
+                if (n != null && !n.trim().isEmpty()) return n.trim();
+            }
+        } catch (Exception ignored) { }
+        String n = conf("nombre");
+        return n.isEmpty() ? "Radioclub" : n;
+    }
+
+    // ------------------------------------------------------------------ traer lo nuevo
+
+    /**
+     * Mira con la cuenta en qué radioclub está la persona y trae lo nuevo. Devuelve un texto corto para enseñar.
+     * Se llama desde un hilo aparte (hace peticiones a internet).
+     */
+    synchronized String actualizar() {
+        if (!nube.conectada()) { guardarEstado(SIN_CUENTA); return "Conecta tu cuenta de Bitácora 26 (Más → Cluster)."; }
+        try {
+            JSONObject r = nube.firmado(nube.cuenta(), "rc_leer", new JSONObject());
+            if (r.optInt("_codigo") != 200) return Nube.error(r);
+            if (r.optBoolean("quitado")) { borrarTodo(); guardarEstado(QUITADO); return "El radioclub te ha quitado de socio."; }
+            String inv = r.optString("inv", "");
+            SortedMap<String, String> m = invitacion(inv);
+            if (m == null) { guardarEstado(SIN_RADIOCLUB); return "Tu radioclub todavía no te ha añadido como socio."; }
+            String pub = m.containsKey("pub") ? m.get("pub") : "";
+            SQLiteDatabase db = getWritableDatabase();
+            if (!pub.equals(conf("pub"))) { borrarTodo(); }   // otro radioclub: se empieza de cero
+            db.beginTransaction();
+            try {
+                ponerConf(db, "pub", pub);
+                ponerConf(db, "nombre", m.containsKey("n") ? m.get("n") : "");
+                ponerConf(db, "carpeta", m.containsKey("d") ? m.get("d") : "");
+                db.setTransactionSuccessful();
+            } finally { db.endTransaction(); }
+            if (!"FTP".equals(m.get("tipo")) || !esServidorPropio(m.get("h"))) {
+                ponerConf(db, "modo", "FTP".equals(m.get("tipo")) ? "FTP" : "CARPETA");
+                guardarEstado(OTRO);
+                return "";
+            }
+            guardarEstado(LISTO);
+            return traer(pub, carpeta(m.containsKey("d") ? m.get("d") : ""));
+        } catch (Exception e) {
+            return "No se ha podido actualizar: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    private void guardarEstado(String e) {
+        SQLiteDatabase db = getWritableDatabase();
+        ponerConf(db, "estado", e);
+    }
+
+    private void borrarTodo() {
+        SQLiteDatabase db = getWritableDatabase();
+        for (String t : new String[]{"conf", "leido", "qso", "act", "rc"}) db.delete(t, null, null);
+    }
+
+    static SortedMap<String, String> invitacion(String inv) {
+        try {
+            if (inv == null || !inv.startsWith("B26-")) return null;
+            byte[] b = Base64.decode(inv.substring(4), Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+            SortedMap<String, String> m = LineasRc.decodificar(new String(b, StandardCharsets.UTF_8));
+            return m.containsKey("pub") && !m.get("pub").isEmpty() ? m : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static boolean esServidorPropio(String h) {
+        if (h == null) return false;
+        String x = h.trim().toLowerCase(java.util.Locale.ROOT);
+        while (x.endsWith("/")) x = x.substring(0, x.length() - 1);
+        return x.equals("https://bitacora26.es") || x.equals("https://www.bitacora26.es");
+    }
+
+    /** La carpeta del radioclub + «Bitacora 26 - radioclub», como el PC (irACarpeta dos veces). */
+    static String carpeta(String d) {
+        StringBuilder sb = new StringBuilder();
+        for (String ruta : new String[]{d, CARPETA_SYNC}) {
+            for (String parte : (ruta == null ? "" : ruta.trim().replace('\\', '/')).split("/")) {
+                if (parte.trim().isEmpty()) continue;
+                if (sb.length() > 0) sb.append('/');
+                sb.append(parte.trim());
+            }
+        }
+        return sb.toString();
+    }
+
+    private JSONObject pedir(String accion, JSONObject d) throws Exception {
+        JSONObject r = null;
+        for (int i = 0; i < 2; i++) {
+            r = nube.firmado(nube.cuenta(), accion, d);
+            if (r.optInt("_codigo") != 409) break;   // dos peticiones a la vez: se repite una vez
+        }
+        if (r.optInt("_codigo") == 403) throw new Exception("tu cuenta no tiene acceso a los datos del radioclub (pide al radioclub que revise tu alta de socio)");
+        if (r.optInt("_codigo") != 200) throw new Exception(Nube.error(r));
+        return r;
+    }
+
+    private String traer(String club, String carpeta) throws Exception {
+        JSONObject base = new JSONObject();
+        base.put("club", club);
+        base.put("carpeta", carpeta);
+        JSONObject arch = pedir("rc_archivos", base).optJSONObject("archivos");
+        int nuevas = 0;
+        if (arch != null) {
+            Iterator<String> it = arch.keys();
+            while (it.hasNext()) {
+                String n = it.next();
+                if (LineasRc.huellaDeArchivo(n) == null) continue;
+                long tam = arch.optLong(n, 0), pos = posLeida(n);
+                if (tam <= pos) continue;
+                nuevas += traerArchivo(club, carpeta, n, pos, tam);
+            }
+        }
+        ponerConf(getWritableDatabase(), "ultima", String.valueOf(System.currentTimeMillis()));
+        return nuevas == 0 ? "Al día." : nuevas + " cambios nuevos.";
+    }
+
+    private long posLeida(String archivo) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT pos FROM leido WHERE archivo = ?", new String[]{archivo})) {
+            return c.moveToFirst() ? c.getLong(0) : 0;
+        }
+    }
+
+    /** Baja la parte nueva de un archivo (por trozos) y aplica las líneas completas. Las líneas a medias se leen la próxima vez. */
+    private int traerArchivo(String club, String carpeta, String nombre, long pos, long tam) throws Exception {
+        ByteArrayOutputStream resto = new ByteArrayOutputStream();
+        int aplicadas = 0;
+        while (pos + resto.size() < tam) {
+            JSONObject d = new JSONObject();
+            d.put("club", club); d.put("carpeta", carpeta); d.put("nombre", nombre); d.put("desde", pos + resto.size());
+            JSONObject r = pedir("rc_bajar", d);
+            byte[] trozo = Base64.decode(r.optString("datos", ""), Base64.DEFAULT);
+            if (trozo.length == 0) break;
+            tam = Math.max(tam, r.optLong("tam", tam));
+            resto.write(trozo);
+            byte[] todo = resto.toByteArray();
+            int ultimo = -1;
+            for (int i = todo.length - 1; i >= 0; i--) if (todo[i] == '\n') { ultimo = i; break; }
+            if (ultimo < 0) continue;   // aún no hay ninguna línea entera (una línea muy larga, como el logo)
+            String texto = new String(todo, 0, ultimo + 1, StandardCharsets.UTF_8);
+            aplicadas += aplicar(nombre, texto, pos + ultimo + 1);
+            pos += ultimo + 1;
+            resto.reset();
+            resto.write(todo, ultimo + 1, todo.length - ultimo - 1);
+        }
+        return aplicadas;
+    }
+
+    /** Aplica las líneas y apunta hasta dónde se ha leído, todo junto (si algo falla, se vuelve a leer la próxima vez). */
+    private int aplicar(String archivo, String texto, long nuevaPos) {
+        SQLiteDatabase db = getWritableDatabase();
+        int n = 0;
+        db.beginTransaction();
+        try {
+            for (String s : texto.split("\n")) {
+                LineasRc.Linea l = LineasRc.leer(archivo, s, TIPOS);
+                if (l == null) continue;
+                if (aplicarLinea(db, l)) n++;
+            }
+            ContentValues cv = new ContentValues();
+            cv.put("archivo", archivo); cv.put("pos", nuevaPos);
+            db.insertWithOnConflict("leido", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return n;
+    }
+
+    private boolean aplicarLinea(SQLiteDatabase db, LineasRc.Linea l) {
+        String tabla = l.tipo.equals("QSO") ? "qso" : l.tipo.equals("ACT") ? "act" : "rc";
+        String col = tabla.equals("rc") ? "k" : "uuid";
+        long fGuardada = 0;
+        try (Cursor c = db.rawQuery("SELECT f FROM " + tabla + " WHERE " + col + " = ?", new String[]{l.clave})) {
+            if (c.moveToFirst()) fGuardada = c.getLong(0);
+        }
+        if (!LineasRc.sustituye(fGuardada, l.f)) return false;
+        SortedMap<String, String> x;
+        try { x = LineasRc.decodificar(l.datos); } catch (Exception e) { return false; }
+        ContentValues cv = new ContentValues();
+        cv.put(col, l.clave);
+        cv.put("f", l.f);
+        if (tabla.equals("rc")) {
+            if (l.borrar) return false;
+            cv.put("d", l.datos);
+        } else if (tabla.equals("act")) {
+            cv.put("del", l.borrar ? 1 : 0);
+            for (String[] k : new String[][]{{"nombre", "nombre"}, {"tipo", "tipo"}, {"indrc", "indrc"}, {"fecha", "fecha"}, {"banda", "banda"}, {"modo", "modo"}, {"creador", "creador"}})
+                cv.put(k[0], v(x, k[1]));
+        } else {
+            cv.put("del", l.borrar ? 1 : 0);
+            String fecha = v(x, "fecha"), hora = v(x, "hora");
+            cv.put("orden", orden(fecha, hora));
+            String[][] campos = {{"fecha", "fecha"}, {"hora", "hora"}, {"ind", "ind"}, {"banda", "banda"}, {"modo", "modo"}, {"op", "op"}, {"est", "est"},
+                    {"act", "act"}, {"freq", "ftx"}, {"rsts", "rsts"}, {"rstr", "rstr"}, {"nom", "nom"}, {"qth", "qth"}, {"grid", "grid"}, {"puntos", "puntos"}, {"com", "com"}};
+            for (String[] k : campos) cv.put(k[0], v(x, k[1]));
+        }
+        db.insertWithOnConflict(tabla, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        return true;
+    }
+
+    private static String v(SortedMap<String, String> x, String k) { String s = x.get(k); return s == null ? "" : s; }
+
+    /** «dd/MM/yyyy» + «HH:mm» → «yyyyMMddHHmm» para ordenar (si la fecha viene como yyyy-MM-dd, también vale). */
+    static String orden(String fecha, String hora) {
+        String f = fecha == null ? "" : fecha.trim(), h = (hora == null ? "" : hora.trim()).replace(":", "");
+        String ymd;
+        if (f.matches("\\d{2}/\\d{2}/\\d{4}")) ymd = f.substring(6) + f.substring(3, 5) + f.substring(0, 2);
+        else ymd = f.replace("-", "").replace("/", "");
+        return ymd + h;
+    }
+
+    // ------------------------------------------------------------------ lo que se enseña
+
+    static final class Contacto {
+        String uuid, fecha, hora, ind, banda, modo, op, est, act, freq, rsts, rstr, nom, qth, puntos, com;
+    }
+
+    static final class Actividad {
+        String uuid, nombre, tipo, indrc, fecha, banda, modo;
+        int contactos;
+    }
+
+    /** Contactos del LOG Radioclub, del más nuevo al más antiguo. act = null para todos. */
+    List<Contacto> contactos(String busca, String act, int max) {
+        List<Contacto> l = new ArrayList<>();
+        StringBuilder w = new StringBuilder("del = 0");
+        List<String> args = new ArrayList<>();
+        if (act != null) { w.append(" AND act = ?"); args.add(act); }
+        if (busca != null && !busca.trim().isEmpty()) {
+            w.append(" AND (ind LIKE ? OR op LIKE ? OR est LIKE ? OR banda LIKE ? OR modo LIKE ? OR nom LIKE ?)");
+            String b = "%" + busca.trim().toUpperCase(java.util.Locale.ROOT) + "%";
+            for (int i = 0; i < 6; i++) args.add(b);
+        }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT uuid, fecha, hora, ind, banda, modo, op, est, act, freq, rsts, rstr, nom, qth, puntos, com FROM qso WHERE "
+                + w + " ORDER BY orden DESC LIMIT " + max, args.toArray(new String[0]))) {
+            while (c.moveToNext()) {
+                Contacto q = new Contacto();
+                q.uuid = c.getString(0); q.fecha = c.getString(1); q.hora = c.getString(2); q.ind = c.getString(3); q.banda = c.getString(4);
+                q.modo = c.getString(5); q.op = c.getString(6); q.est = c.getString(7); q.act = c.getString(8); q.freq = c.getString(9);
+                q.rsts = c.getString(10); q.rstr = c.getString(11); q.nom = c.getString(12); q.qth = c.getString(13); q.puntos = c.getString(14); q.com = c.getString(15);
+                l.add(q);
+            }
+        }
+        return l;
+    }
+
+    int numContactos(String act) {
+        try (Cursor c = getReadableDatabase().rawQuery(act == null ? "SELECT COUNT(*) FROM qso WHERE del = 0" : "SELECT COUNT(*) FROM qso WHERE del = 0 AND act = ?",
+                act == null ? null : new String[]{act})) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    /** Actividades del radioclub, de la más nueva a la más antigua. */
+    List<Actividad> actividades() {
+        List<Actividad> l = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT a.uuid, a.nombre, a.tipo, a.indrc, a.fecha, a.banda, a.modo, "
+                + "(SELECT COUNT(*) FROM qso q WHERE q.del = 0 AND q.act = a.uuid) FROM act a WHERE a.del = 0 ORDER BY a.f DESC", null)) {
+            while (c.moveToNext()) {
+                Actividad a = new Actividad();
+                a.uuid = c.getString(0); a.nombre = c.getString(1); a.tipo = c.getString(2); a.indrc = c.getString(3);
+                a.fecha = c.getString(4); a.banda = c.getString(5); a.modo = c.getString(6); a.contactos = c.getInt(7);
+                l.add(a);
+            }
+        }
+        return l;
+    }
+
+    String nombreActividad(String uuid) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT nombre FROM act WHERE uuid = ?", new String[]{uuid})) {
+            return c.moveToFirst() ? c.getString(0) : "";
+        }
+    }
+
+    long ultimaVez() {
+        try { return Long.parseLong(conf("ultima")); } catch (Exception e) { return 0; }
+    }
+}

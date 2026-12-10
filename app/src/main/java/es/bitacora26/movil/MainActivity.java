@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.18";
+    static final String VERSION = "0.19";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -78,6 +78,9 @@ public class MainActivity extends Activity {
     private Db db;
     private SharedPreferences prefs;
     private Nube nube;
+    private RadioclubMovil radioclub;
+    private volatile boolean actualizandoRc = false;
+    private String buscaRc = "", rcAct = null, avisoRc = "";
     private Qrz qrz;
     private Wifi wifi;
     private Central central;
@@ -110,6 +113,7 @@ public class MainActivity extends Activity {
         db = new Db(this);
         prefs = getSharedPreferences("bitacora26", MODE_PRIVATE);
         nube = new Nube(prefs, db);
+        radioclub = new RadioclubMovil(this, nube);
         qrz = new Qrz(prefs);
         wifi = new Wifi(prefs, db, nube);
         servicios = new Servicios(prefs);
@@ -1972,10 +1976,151 @@ public class MainActivity extends Activity {
     }
 
     private void pantallaRadioclub() {
-        contenido.addView(titulo("Radioclub"));
-        TextView n = texto("La gestión del radioclub (socios, papeles, cuotas, actividades, LOG Radioclub y lista BANDA CIUDADANA) "
-                + "llega en una de las siguientes versiones de la app. De momento se hace desde el PC.", 14, GRIS, false);
-        contenido.addView(n);
+        String est = radioclub.estado();
+        if (!nube.conectada()) est = RadioclubMovil.SIN_CUENTA;
+        contenido.addView(titulo(RadioclubMovil.LISTO.equals(est) ? radioclub.nombre() : "Radioclub"));
+        // Al entrar, se mira solo si hay algo nuevo (como mucho una vez cada 2 minutos)
+        if (nube.conectada() && !actualizandoRc && System.currentTimeMillis() - radioclub.ultimaVez() > 120_000) actualizarRadioclub(false);
+
+        if (RadioclubMovil.SIN_CUENTA.equals(est)) {
+            LinearLayout t = tarjeta();
+            t.addView(texto("Conecta tu cuenta de Bitácora 26", 16, TEXTO, true));
+            t.addView(texto("Con tu cuenta, el móvil ve el radioclub en el que eres socio.", 13, GRIS, false));
+            t.setOnClickListener(v -> conectarCuenta());
+            contenido.addView(t, separado(8));
+            return;
+        }
+        if (actualizandoRc && radioclub.ultimaVez() == 0) {
+            contenido.addView(texto("Mirando tu radioclub…", 14, GRIS, false), separado(8));
+            return;
+        }
+        if (RadioclubMovil.QUITADO.equals(est)) {
+            contenido.addView(texto("El radioclub te ha quitado de socio.", 14, GRIS, false), separado(8));
+            return;
+        }
+        if (RadioclubMovil.SIN_RADIOCLUB.equals(est)) {
+            contenido.addView(texto(avisoRc.isEmpty() ? "Tu radioclub todavía no te ha añadido como socio." : avisoRc, 14, GRIS, false), separado(8));
+            botonActualizarRc();
+            return;
+        }
+        if (RadioclubMovil.OTRO.equals(est)) {
+            LinearLayout t = tarjeta();
+            t.addView(texto(radioclub.nombre(), 16, TEXTO, true));
+            t.addView(texto("FTP".equals(radioclub.conf("modo"))
+                    ? "Tu radioclub comparte sus datos por su FTP. En el móvil llegará en una próxima versión; de momento, desde el PC."
+                    : "Tu radioclub comparte sus datos con una carpeta de Google Drive, y Google no deja que el móvil la lea. Se hace desde el PC.", 13, GRIS, false));
+            contenido.addView(t, separado(8));
+            return;
+        }
+
+        // LISTO: solo ver, de momento
+        long ult = radioclub.ultimaVez();
+        String cuando = ult == 0 ? "" : new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(ult));
+        contenido.addView(texto("Solo para ver. Apuntar y cambiar cosas del radioclub llegará en la siguiente versión."
+                + (actualizandoRc ? " Actualizando…" : cuando.isEmpty() ? "" : " Actualizado a las " + cuando + ".")
+                + (avisoRc.isEmpty() ? "" : "\n" + avisoRc), 13, GRIS, false));
+        botonActualizarRc();
+
+        String vista = prefs.getString("rcVista", "LOG");
+        LinearLayout cambio = new LinearLayout(this);
+        cambio.setOrientation(LinearLayout.HORIZONTAL);
+        cambio.setBaselineAligned(false);
+        for (String[] v : new String[][]{{"LOG", "LOG Radioclub (" + radioclub.numContactos(null) + ")"}, {"ACT", "Actividades"}}) {
+            Button b = ficha(v[1], v[0].equals(vista));
+            b.setOnClickListener(x -> { prefs.edit().putString("rcVista", v[0]).apply(); rcAct = null; mostrar("RADIOCLUB"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
+            p.rightMargin = dp(6);
+            cambio.addView(b, p);
+        }
+        contenido.addView(cambio, separado(12));
+
+        if ("ACT".equals(vista) && rcAct == null) {
+            List<RadioclubMovil.Actividad> acts = radioclub.actividades();
+            if (acts.isEmpty()) contenido.addView(texto("El radioclub no tiene actividades todavía.", 14, GRIS, false), separado(10));
+            for (int i = 0; i < acts.size(); i++) {
+                RadioclubMovil.Actividad a = acts.get(i);
+                LinearLayout t = tarjeta();
+                t.addView(texto(a.nombre, 16, NARANJA, true));
+                List<String> d = new ArrayList<>();
+                d.add("PUNTOS".equalsIgnoreCase(a.tipo) ? "Puntos" : "Simple");
+                if (!a.indrc.isEmpty()) d.add(a.indrc);
+                if (!a.banda.isEmpty()) d.add(a.banda);
+                if (!a.modo.isEmpty()) d.add(a.modo);
+                d.add(a.contactos + (a.contactos == 1 ? " contacto" : " contactos"));
+                t.addView(texto(String.join(" · ", d), 13, GRIS, false));
+                t.setOnClickListener(x -> { rcAct = a.uuid; buscaRc = ""; mostrar("RADIOCLUB"); });
+                contenido.addView(t, separado(i == 0 ? 10 : 6));
+            }
+            return;
+        }
+
+        if (rcAct != null) {
+            LinearLayout t = tarjeta();
+            t.addView(texto("← Todas las actividades", 14, AZUL, true));
+            t.setOnClickListener(x -> { rcAct = null; mostrar("RADIOCLUB"); });
+            contenido.addView(t, separado(4));
+            contenido.addView(texto(radioclub.nombreActividad(rcAct) + ": " + radioclub.numContactos(rcAct) + " contactos", 16, TEXTO, true), separado(10));
+        }
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setBaselineAligned(false);
+        EditText busca = campo("Buscar indicativo, operador, banda…", false, 15);
+        busca.setText(buscaRc);
+        fila.addView(busca, new LinearLayout.LayoutParams(0, -2, 1));
+        Button bb = boton("Buscar", NARANJA, OSCURO);
+        bb.setTextSize(14);
+        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(dp(96), dp(48));
+        pb.leftMargin = dp(8);
+        fila.addView(bb, pb);
+        contenido.addView(fila, separado(10));
+        Runnable buscar = () -> { buscaRc = busca.getText().toString().trim(); mostrar("RADIOCLUB"); };
+        bb.setOnClickListener(v -> buscar.run());
+        busca.setOnEditorActionListener((v, a, e) -> { buscar.run(); return true; });
+
+        List<RadioclubMovil.Contacto> l = radioclub.contactos(buscaRc, rcAct, 300);
+        if (l.isEmpty()) contenido.addView(texto(buscaRc.isEmpty() ? "No hay contactos todavía." : "No hay ninguno con ese texto.", 14, GRIS, false), separado(10));
+        String horas = prefs.getBoolean("verLocal", false) ? "local" : "UTC";
+        for (int i = 0; i < l.size(); i++) {
+            RadioclubMovil.Contacto q = l.get(i);
+            LinearLayout t = tarjeta();
+            TextView ind = texto(q.ind, 16, NARANJA, true);
+            ind.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            t.addView(ind);
+            t.addView(texto(q.fecha + " " + horaParaVer(q.fecha, q.hora) + " " + horas + " · " + q.banda + " · " + q.modo
+                    + (q.rsts.isEmpty() && q.rstr.isEmpty() ? "" : " · " + q.rsts + "/" + q.rstr), 13, TEXTO, false));
+            List<String> d = new ArrayList<>();
+            if (!q.op.isEmpty()) d.add("Operador " + q.op);
+            if (!q.est.isEmpty() && !q.est.equalsIgnoreCase(q.op)) d.add("Estación " + q.est);
+            if (rcAct == null && !q.act.isEmpty()) { String na = radioclub.nombreActividad(q.act); if (!na.isEmpty()) d.add(na); }
+            String nq = q.nom + (q.nom.isEmpty() || q.qth.isEmpty() ? "" : ", ") + q.qth;
+            if (!nq.isEmpty()) d.add(nq);
+            if (!d.isEmpty()) t.addView(texto(String.join(" · ", d), 12, GRIS, false));
+            contenido.addView(t, separado(i == 0 ? 6 : 6));
+        }
+        if (l.size() >= 300) contenido.addView(texto("Salen los 300 más nuevos: escribe algo para buscar.", 12, GRIS, false), separado(8));
+    }
+
+    private void botonActualizarRc() {
+        Button b = boton(actualizandoRc ? "Actualizando…" : "Actualizar", CAMPO, TEXTO);
+        b.setTextSize(14);
+        b.setOnClickListener(v -> actualizarRadioclub(true));
+        contenido.addView(b, separado(8));
+    }
+
+    /** Trae lo nuevo del radioclub en un hilo aparte (puede tardar la primera vez). */
+    private void actualizarRadioclub(boolean avisar) {
+        if (actualizandoRc) return;
+        if (!hayRed) { if (avisar) Toast.makeText(this, "Sin conexión", Toast.LENGTH_SHORT).show(); return; }
+        actualizandoRc = true;
+        new Thread(() -> {
+            String r = radioclub.actualizar();
+            ui.post(() -> {
+                actualizandoRc = false;
+                avisoRc = r.startsWith("No se ha podido") || RadioclubMovil.SIN_RADIOCLUB.equals(radioclub.estado()) ? r : "";
+                if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+                if (avisar && !r.isEmpty()) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
+            });
+        }, "Radioclub").start();
     }
 
     // ------------------------------------------------------------------ MÁS
