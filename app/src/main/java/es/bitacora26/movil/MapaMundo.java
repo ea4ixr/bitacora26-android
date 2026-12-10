@@ -1,6 +1,7 @@
 package es.bitacora26.movil;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
@@ -18,6 +19,9 @@ import java.util.zip.GZIPInputStream;
 /** Mapamundi de Propagación (los mismos contornos que el PC, mapa_mundo.dat.gz) con una línea por señal. */
 final class MapaMundo extends View {
     private static Path tierra;
+    private static volatile String errorCarga = "";
+    /** La tierra se pinta una vez en una imagen: algunos móviles no dibujan un contorno tan grande directamente en pantalla. */
+    private Bitmap fondoTierra;
     private final Path dibujo = new Path();
     private final Matrix m = new Matrix();
     private final Paint pTierra = new Paint(Paint.ANTI_ALIAS_FLAG), pBorde = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -63,7 +67,9 @@ final class MapaMundo extends View {
                 }
                 tierra.close();
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            errorCarga = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        }
     }
 
     @Override protected void onDraw(Canvas g) {
@@ -71,13 +77,24 @@ final class MapaMundo extends View {
         int w = getWidth(), h = getHeight();
         // Proyección sencilla, la del PC: longitud -180..180, latitud 82..-58
         float sx = w / 360f, sy = h / 140f;
-        m.reset();
-        m.setTranslate(180, 82);
-        m.postScale(sx, sy);
-        dibujo.reset();
-        if (tierra != null) tierra.transform(m, dibujo);
-        g.drawPath(dibujo, pTierra);
-        g.drawPath(dibujo, pBorde);
+        if (fondoTierra == null || fondoTierra.getWidth() != w || fondoTierra.getHeight() != h) {
+            if (fondoTierra != null) fondoTierra.recycle();
+            fondoTierra = null;
+            if (w > 0 && h > 0 && tierra != null && !tierra.isEmpty()) {
+                m.reset();
+                m.setTranslate(180, 82);
+                m.postScale(sx, sy);
+                dibujo.reset();
+                tierra.transform(m, dibujo);
+                fondoTierra = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(fondoTierra);   // dibujo normal, sin la tarjeta gráfica
+                c.drawPath(dibujo, pTierra);
+                c.drawPath(dibujo, pBorde);
+            }
+        }
+        if (fondoTierra != null) g.drawBitmap(fondoTierra, 0, 0, null);
+        else g.drawText("No se ha podido cargar el mapa" + (errorCarga.isEmpty() ? "" : " (" + errorCarga + ")"),
+                getResources().getDisplayMetrics().density * 8, getResources().getDisplayMetrics().density * 18, pTexto);
         float r = getResources().getDisplayMetrics().density * 2f;
         for (int i = 0; i < lineas.size(); i++) {
             double[] l = lineas.get(i);
