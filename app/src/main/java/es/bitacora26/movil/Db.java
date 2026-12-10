@@ -239,6 +239,59 @@ final class Db extends SQLiteOpenHelper {
         return null;
     }
 
+    /** Lista BANDA CIUDADANA (la que llega del PC): {indicativo, nombre, QTH}, buscando en los tres. Solo para verla. */
+    List<String[]> buscarListaCb(String texto, int limite) {
+        List<String[]> r = new ArrayList<>();
+        String t = "%" + (texto == null ? "" : texto.trim().toUpperCase(java.util.Locale.ROOT)) + "%";
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(indicativo,''), COALESCE(nombre,''), COALESCE(qth,'') FROM lista_cb "
+                + "WHERE UPPER(indicativo) LIKE ? OR UPPER(nombre) LIKE ? OR UPPER(qth) LIKE ? ORDER BY indicativo LIMIT " + limite, new String[]{t, t, t})) {
+            while (c.moveToNext()) r.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
+        }
+        return r;
+    }
+
+    /** Fecha (aaaa-mm-dd) del contacto más antiguo del LOG, o null. */
+    String contactoMasAntiguo() {
+        String mejor = null;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT fecha FROM qsos WHERE length(fecha) = 10", null)) {
+            while (c.moveToNext()) {
+                String f = c.getString(0);
+                String iso = f.substring(6, 10) + "-" + f.substring(3, 5) + "-" + f.substring(0, 2);
+                if (mejor == null || iso.compareTo(mejor) < 0) mejor = iso;
+            }
+        } catch (Exception ignored) { }
+        return mejor;
+    }
+
+    /**
+     * Marca como confirmados los contactos que casan (mismo indicativo principal, misma banda y como mucho 30 minutos de
+     * diferencia, igual que el PC). bit: 4 eQSL, 8 LoTW, 16 QRZ.com. Devuelve cuántos se han marcado ahora.
+     */
+    int marcarConfirmados(List<Confirmar.Conf> confs, int bit) {
+        int n = 0;
+        SQLiteDatabase db = getWritableDatabase();
+        for (Confirmar.Conf cf : confs) {
+            String mejor = null;
+            long dif = 31;
+            try (Cursor c = db.rawQuery("SELECT uuid, indicativo, fecha, hora, banda FROM qsos WHERE UPPER(indicativo) LIKE ?", new String[]{"%" + cf.call + "%"})) {
+                while (c.moveToNext()) {
+                    if (!Confirmar.baseIndicativo(c.getString(1)).equals(cf.call) || c.getString(4) == null || !c.getString(4).equalsIgnoreCase(cf.banda)) continue;
+                    long m = Confirmar.minutoDe(c.getString(2), c.getString(3));
+                    if (m < 0) continue;
+                    long d = Math.abs(m - cf.minuto);
+                    if (d < dif) { dif = d; mejor = c.getString(0); }
+                }
+            }
+            if (mejor == null) continue;
+            try (Cursor c = db.rawQuery("SELECT COALESCE(qsl,0) FROM qsos WHERE uuid = ?", new String[]{mejor})) {
+                if (c.moveToFirst() && (c.getInt(0) & bit) != 0) continue;
+            }
+            db.execSQL("UPDATE qsos SET qsl = COALESCE(qsl,0) | ? WHERE uuid = ?", new Object[]{bit, mejor});
+            n++;
+        }
+        return n;
+    }
+
     List<Actividad> actividades() {
         List<Actividad> r = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT a.numeral, a.nombre, (SELECT COUNT(*) FROM qsos q WHERE q.actividad_numeral = a.numeral), a.uuid "

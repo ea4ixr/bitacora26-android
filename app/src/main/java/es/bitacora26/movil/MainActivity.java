@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.17";
+    static final String VERSION = "0.18";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -437,6 +437,7 @@ public class MainActivity extends Activity {
                 case "ACTIVIDADES": pantallaActividades(); break;
                 case "CONFIRMACIONES": pantallaConfirmaciones(); break;
                 case "SERVICIOS": pantallaServicios(); break;
+                case "LISTACB": pantallaListaCb(); break;
                 default: pantallaContacto();
             }
         }
@@ -444,7 +445,7 @@ public class MainActivity extends Activity {
     }
 
     private String pestanaDe(String p) {
-        if ("ACTIVIDADES".equals(p) || "CONFIRMACIONES".equals(p) || "SERVICIOS".equals(p)) return "MAS";
+        if ("ACTIVIDADES".equals(p) || "CONFIRMACIONES".equals(p) || "SERVICIOS".equals(p) || "LISTACB".equals(p)) return "MAS";
         return p;
     }
 
@@ -1141,10 +1142,14 @@ public class MainActivity extends Activity {
         t.addView(texto(r[0] + " contactos confirmados", 18, NARANJA, true));
         t.addView(texto("LoTW " + r[1] + " · eQSL " + r[2] + " · QRZ.com " + r[3] + " · Bitácora 26 " + r[4], 14, GRIS, false));
         contenido.addView(t, separado(8));
-        TextView n = texto("No hay que bajarlas desde aquí: las baja el PC y llegan al móvil al sincronizar, igual que al portátil. "
+        TextView n = texto("Si tienes PC, las baja el PC y llegan al móvil al sincronizar. También puedes bajarlas desde aquí "
+                + "(eQSL, LoTW y QRZ.com, con las cuentas de Servicios online): solo se marca qué contactos están confirmados, sin tarjetas QSL. "
                 + "En Mi LOG, el indicativo en ámbar es un contacto confirmado.", 13, GRIS, false);
         n.setPadding(0, dp(12), 0, 0);
         contenido.addView(n);
+        Button bajar = boton(bajandoConf ? "Bajando confirmaciones…" : "Bajar confirmaciones ahora", NARANJA, OSCURO);
+        bajar.setOnClickListener(v -> bajarConfirmaciones());
+        contenido.addView(bajar, separado(12));
         contenido.addView(rotulo("ÚLTIMOS CONFIRMADOS"));
         int vistos = 0;
         for (Db.Qso q : db.buscarLog("TODOS", "TODO", "", 0, "", 2000)) {
@@ -1156,6 +1161,107 @@ public class MainActivity extends Activity {
             if (++vistos >= 30) break;
         }
         if (vistos == 0) contenido.addView(texto("Todavía no ha llegado ninguna confirmación del PC.", 14, GRIS, false));
+    }
+
+    private volatile boolean bajandoConf = false;
+
+    /**
+     * Baja las confirmaciones de eQSL, LoTW y QRZ.com desde este aparato (como el PC, sin pasar por bitacora26.es).
+     * Solo marca los contactos; no baja tarjetas. La primera vez, desde el contacto más antiguo del LOG; luego, lo nuevo.
+     */
+    private void bajarConfirmaciones() {
+        if (bajandoConf) { Toast.makeText(this, "Ya se están bajando; espera un poco.", Toast.LENGTH_SHORT).show(); return; }
+        if (!hayRed) { Toast.makeText(this, "Sin conexión", Toast.LENGTH_SHORT).show(); return; }
+        bajandoConf = true;
+        mostrar("CONFIRMACIONES");
+        Confirmar.agente = "Bitacora26-movil/" + VERSION + " (info@bitacora26.es)";
+        fondo.execute(() -> {
+            StringBuilder res = new StringBuilder();
+            int marcados = 0;
+            boolean algo = false;
+            String antiguo = db.contactoMasAntiguo();
+            String hoyIso = ahoraUtc("yyyy-MM-dd");
+            if (antiguo == null) antiguo = hoyIso;
+            // eQSL
+            String eu = servicios.s("EQSL_USER"), ep = servicios.datos().optString("EQSL_PWD", "");
+            if (!eu.isEmpty() && !ep.isEmpty()) {
+                algo = true;
+                String clave = "confEqsl_" + eu.toUpperCase(Locale.ROOT);
+                try {
+                    List<Confirmar.Conf> l = Confirmar.eqsl(eu, ep, servicios.s("EQSL_QTH_NICK"), prefs.getString(clave, antiguo.replace("-", "")));
+                    int m = db.marcarConfirmados(l, 4);
+                    marcados += m;
+                    prefs.edit().putString(clave, hoyIso.replace("-", "")).apply();
+                    res.append("eQSL: ").append(l.size()).append(" QSL · ").append(m).append(" contactos marcados\n");
+                } catch (Exception e) { res.append("eQSL: ").append(e.getMessage()).append("\n"); }
+            } else res.append("eQSL: sin cuenta (Servicios online)\n");
+            // LoTW
+            String lu = prefs.getString("lotwUsuario", "").trim(), lp = prefs.getString("lotwClave", "");
+            if (!lu.isEmpty() && !lp.isEmpty()) {
+                algo = true;
+                String clave = "confLotw_" + lu.toUpperCase(Locale.ROOT);
+                try {
+                    List<Confirmar.Conf> l = Confirmar.lotw(lu, lp, prefs.getString(clave, antiguo));
+                    int m = db.marcarConfirmados(l, 8);
+                    marcados += m;
+                    prefs.edit().putString(clave, hoyIso).apply();
+                    res.append("LoTW: ").append(l.size()).append(" confirmaciones · ").append(m).append(" contactos marcados\n");
+                } catch (Exception e) { res.append("LoTW: ").append(e.getMessage()).append("\n"); }
+            } else res.append("LoTW: sin cuenta (Servicios online → LoTW)\n");
+            // QRZ.com
+            String key = servicios.s("QRZ_API_KEY");
+            if (!key.isEmpty()) {
+                algo = true;
+                try {
+                    List<Confirmar.Conf> l = Confirmar.qrz(key, antiguo, hoyIso);
+                    int m = db.marcarConfirmados(l, 16);
+                    marcados += m;
+                    res.append("QRZ.com: ").append(l.size()).append(" confirmados · ").append(m).append(" contactos marcados\n");
+                } catch (Exception e) { res.append("QRZ.com: ").append(e.getMessage()).append("\n"); }
+            } else res.append("QRZ.com: sin API Key (Servicios online)\n");
+            String txt = res.toString().trim() + (algo ? "\n\nContactos marcados ahora: " + marcados : "");
+            ui.post(() -> {
+                bajandoConf = false;
+                if ("CONFIRMACIONES".equals(pantalla)) mostrar("CONFIRMACIONES");
+                new AlertDialog.Builder(this).setTitle("Confirmaciones").setMessage(txt).setPositiveButton("Vale", null).show();
+            });
+        });
+    }
+
+    /** Lista BANDA CIUDADANA (la que llega del PC): solo para verla y buscar. */
+    private String buscaListaCb = "";
+
+    private void pantallaListaCb() {
+        contenido.addView(titulo("Lista BANDA CIUDADANA"));
+        contenido.addView(texto(db.tamListaCb() + " indicativos. Llega del PC al sincronizar; se cambia en el PC. En CB pone solos el nombre y el QTH.", 13, GRIS, false));
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setBaselineAligned(false);
+        EditText busca = campo("Buscar indicativo, nombre o QTH", false, 15);
+        busca.setText(buscaListaCb);
+        fila.addView(busca, new LinearLayout.LayoutParams(0, -2, 1));
+        Button b = boton("Buscar", NARANJA, OSCURO);
+        b.setTextSize(14);
+        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(dp(96), dp(48));
+        pb.leftMargin = dp(8);
+        fila.addView(b, pb);
+        contenido.addView(fila, separado(12));
+        Runnable buscar = () -> { buscaListaCb = busca.getText().toString().trim(); mostrar("LISTACB"); };
+        b.setOnClickListener(v -> buscar.run());
+        busca.setOnEditorActionListener((v, a, e) -> { buscar.run(); return true; });
+        List<String[]> l = db.buscarListaCb(buscaListaCb, 300);
+        if (l.isEmpty()) contenido.addView(texto(db.tamListaCb() == 0 ? "Todavía no ha llegado la lista del PC." : "No hay ninguno con ese texto.", 14, GRIS, false), separado(10));
+        for (int i = 0; i < l.size(); i++) {
+            String[] r = l.get(i);
+            LinearLayout t = tarjeta();
+            TextView ind = texto(r[0], 16, NARANJA, true);
+            ind.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            t.addView(ind);
+            String d = r[1] + (r[1].isEmpty() || r[2].isEmpty() ? "" : " · ") + r[2];
+            if (!d.isEmpty()) t.addView(texto(d, 13, GRIS, false));
+            contenido.addView(t, separado(i == 0 ? 10 : 6));
+        }
+        if (l.size() >= 300) contenido.addView(texto("Salen los 300 primeros: escribe algo para buscar.", 12, GRIS, false), separado(8));
     }
 
     /** Con quién está confirmado, como la columna «Confirmación» del PC (versión corta). */
@@ -1908,8 +2014,8 @@ public class MainActivity extends Activity {
         opcionMas("Servicios online", act0.isEmpty() ? "Llegan del PC al sincronizar (Mi Estación → Servicios online)"
                 : "Cada contacto sube solo a: " + String.join(", ", act0) + (servicios.delPc() ? ". LoTW lo firma el PC." : "."), () -> mostrar("SERVICIOS"));
         int ncb = db.tamListaCb();
-        if (ncb > 0) opcionMas("Lista BANDA CIUDADANA: " + ncb + " indicativos", "Llega del PC: en CB pone solos el nombre y el QTH", () -> { });
-        opcionMas("Confirmaciones", "LoTW, eQSL, QRZ.com y Bitácora 26 (llegan del PC)", () -> mostrar("CONFIRMACIONES"));
+        if (ncb > 0) opcionMas("Lista BANDA CIUDADANA: " + ncb + " indicativos", "Llega del PC: en CB pone solos el nombre y el QTH · toca para verla", () -> { buscaListaCb = ""; mostrar("LISTACB"); });
+        opcionMas("Confirmaciones", "Llegan del PC, o bájalas aquí de eQSL, LoTW y QRZ.com", () -> mostrar("CONFIRMACIONES"));
         contenido.addView(rotulo("CLUSTER (ON AIR)"));
         if (nube.conectada()) opcionMas("Cuenta de Bitácora 26: " + nube.cuenta(), "Para salir en el Cluster con ON AIR · pulsa para desconectar", this::desconectarCuenta);
         else opcionMas("Conectar mi cuenta de Bitácora 26", "Solo hace falta para salir en el Cluster con ON AIR", this::conectarCuenta);
@@ -2066,8 +2172,29 @@ public class MainActivity extends Activity {
             }
             contenido.addView(t, separado(10));
         }
+        // LoTW: solo para BAJAR confirmaciones (usuario y contraseña de la web de LoTW). Se queda en este aparato:
+        // el PC no pasa la cuenta de LoTW y los contactos a LoTW los sigue firmando y subiendo el PC con TQSL.
+        LinearLayout tl = tarjeta();
+        tl.addView(texto("LoTW: bajar confirmaciones", 16, NARANJA, true));
+        tl.addView(texto("Usuario y contraseña de la web de LoTW. Se guardan solo en este aparato. Subir contactos a LoTW lo sigue haciendo el PC con TQSL.", 12, GRIS, false));
+        EditText lotwU = campo("Usuario de LoTW", false, 15), lotwP = campo("Contraseña de la web de LoTW", false, 15);
+        for (EditText e : new EditText[]{lotwU, lotwP}) e.setFilters(new InputFilter[0]);
+        lotwU.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        lotwP.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        lotwU.setText(prefs.getString("lotwUsuario", ""));
+        lotwP.setText(prefs.getString("lotwClave", ""));
+        tl.addView(rotulo("USUARIO"));
+        tl.addView(lotwU);
+        tl.addView(rotulo("CONTRASEÑA"));
+        tl.addView(lotwP);
+        Button bpl = ficha("Probar", false);
+        bpl.setOnClickListener(v -> { String u = lotwU.getText().toString().trim(), c = lotwP.getText().toString(); probar("LoTW", () -> Confirmar.probarLotw(u, c)); });
+        tl.addView(bpl, separado(6));
+        contenido.addView(tl, separado(10));
+
         Button g = boton("Guardar", NARANJA, OSCURO);
         g.setOnClickListener(v -> {
+            prefs.edit().putString("lotwUsuario", lotwU.getText().toString().trim()).putString("lotwClave", lotwP.getText().toString()).apply();
             guardarServicios(campos, marcas, true);
             if (pc) sincronizar(false);   // que llegue ya al PC (o a la tablet) si está en la red
             mostrar("MAS");
