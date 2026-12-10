@@ -55,7 +55,14 @@ final class MapaMundo extends View {
         if (tierra != null) return;
         tierra = new Path();
         tierra.setFillType(Path.FillType.EVEN_ODD);
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(new GZIPInputStream(c.getAssets().open("mapa_mundo.dat.gz")), StandardCharsets.US_ASCII))) {
+        // Al fabricar la app, Android descomprime el «.gz» y lo deja como «mapa_mundo.dat»: se busca así y, si no, comprimido
+        java.io.InputStream entrada;
+        try { entrada = c.getAssets().open("mapa_mundo.dat"); }
+        catch (Exception e) {
+            try { entrada = new GZIPInputStream(c.getAssets().open("mapa_mundo.dat.gz")); }
+            catch (Exception e2) { errorCarga = e2.getClass().getSimpleName() + (e2.getMessage() == null ? "" : ": " + e2.getMessage()); return; }
+        }
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(entrada, StandardCharsets.US_ASCII))) {
             for (String l; (l = br.readLine()) != null; ) {
                 if (l.length() < 3 || l.charAt(0) != 'T') continue;
                 String[] pts = l.substring(2).split(" ");
