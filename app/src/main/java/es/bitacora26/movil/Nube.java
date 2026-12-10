@@ -285,20 +285,35 @@ final class Nube {
         } catch (Exception ignored) { }
     }
 
-    void encolarActividad(String uuid, String nombre, String op) {
+    /** Los datos de una actividad nueva hecha en el móvil (los mismos campos que el PC; SIMPLE). */
+    static String datosNueva(String nombre, String op) {
         try {
-            String datos = null;
-            if (nombre != null) {
-                SortedMap<String, String> m = new TreeMap<>();
-                m.put("nombre", nombre);
-                for (String k : new String[]{"tipo", "creador", "bronce", "plata", "oro", "cat6", "cat6u", "fecha", "banda", "modo", "indrc", "puntos"}) m.put(k, "");
-                m.put("tipo", "SIMPLE");
-                m.put("creador", op);
-                m.put("fecha", MainActivity.ahoraUtc("dd/MM/yyyy"));
-                datos = codificar(m);
-            }
-            db.encolar(linea("ACT", uuid, datos, op));
-        } catch (Exception ignored) { }
+            SortedMap<String, String> m = new TreeMap<>();
+            m.put("nombre", nombre);
+            for (String k : new String[]{"tipo", "creador", "bronce", "plata", "oro", "cat6", "cat6u", "fecha", "banda", "modo", "indrc", "puntos"}) m.put(k, "");
+            m.put("tipo", "SIMPLE");
+            m.put("creador", op);
+            m.put("fecha", MainActivity.ahoraUtc("dd/MM/yyyy"));
+            return codificar(m);
+        } catch (Exception e) { return ""; }
+    }
+
+    /** Los mismos datos con otro nombre (todo lo demás se queda igual: tipo, puntos, umbrales...). */
+    static String conNombre(String datos, String nombre) {
+        try {
+            SortedMap<String, String> m = decodificar(datos);
+            m.put("nombre", nombre);
+            return codificar(m);
+        } catch (Exception e) { return ""; }
+    }
+
+    void encolarActividad(String uuid, String nombre, String op) {
+        encolarActividadDatos(uuid, nombre == null ? null : datosNueva(nombre, op), op);
+    }
+
+    /** Manda al PC la actividad con estos datos (null = borrarla). */
+    void encolarActividadDatos(String uuid, String datos, String op) {
+        try { db.encolar(linea("ACT", uuid, datos, op)); } catch (Exception ignored) { }
     }
 
     private static String nz(String s) { return s == null ? "" : s; }

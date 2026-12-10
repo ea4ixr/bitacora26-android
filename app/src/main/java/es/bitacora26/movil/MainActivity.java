@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.15";
+    static final String VERSION = "0.16";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -143,6 +143,8 @@ public class MainActivity extends Activity {
         setContentView(raiz);
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
+        // 0.16: una vez, se vuelve a traer todo del PC para tener los datos completos de las actividades (para cambiarles el nombre)
+        if (!prefs.getBoolean("actDatosPedidos", false)) { wifi.traerTodoOtraVez(); prefs.edit().putBoolean("actDatosPedidos", true).apply(); }
         vigilarRed();
         if (operador().isEmpty()) pedirIndicativo(true);
         mostrar("CONTACTO");
@@ -2170,25 +2172,18 @@ public class MainActivity extends Activity {
 
         for (Db.Actividad a : db.actividades()) {
             LinearLayout t = tarjeta();
+            t.setOrientation(LinearLayout.HORIZONTAL);
+            t.setGravity(Gravity.CENTER_VERTICAL);
             boolean si = a.numeral == activa;
-            t.addView(texto(a.numeral + " - " + a.nombre, 16, si ? NARANJA : TEXTO, true));
-            t.addView(texto(a.contactos + " contactos" + (si ? " · EN USO" : ""), 12, GRIS, false));
+            LinearLayout izq = new LinearLayout(this);
+            izq.setOrientation(LinearLayout.VERTICAL);
+            izq.addView(texto(a.numeral + " - " + a.nombre, 16, si ? NARANJA : TEXTO, true));
+            izq.addView(texto(a.contactos + " contactos" + (si ? " · EN USO" : ""), 12, GRIS, false));
+            t.addView(izq, new LinearLayout.LayoutParams(0, -2, 1));
+            t.addView(texto("⋮", 22, GRIS, true));
             if (si) t.setBackground(fondo(TARJETA, NARANJA, 14));
-            t.setOnClickListener(v -> { prefs.edit().putInt("actividad", a.numeral).apply(); Toast.makeText(this, "Actividad en uso: " + a.nombre, Toast.LENGTH_SHORT).show(); mostrar("ACTIVIDADES"); });
-            t.setOnLongClickListener(v -> {
-                new AlertDialog.Builder(this)
-                        .setTitle("Borrar actividad")
-                        .setMessage("¿Borrar la actividad «" + a.nombre + "»?\n\nLos contactos NO se borran: se quedan en tu LOG.")
-                        .setPositiveButton("Borrar", (d, w) -> {
-                            db.borrarActividad(a.numeral);
-                            if (a.uuid != null && !a.uuid.isEmpty()) { nube.encolarActividad(a.uuid, null, operador()); sincronizar(false); }
-                            if (prefs.getInt("actividad", 0) == a.numeral) prefs.edit().putInt("actividad", 0).apply();
-                            mostrar("ACTIVIDADES");
-                        })
-                        .setNegativeButton("Cancelar", null)
-                        .show();
-                return true;
-            });
+            t.setOnClickListener(v -> menuActividad(a));
+            t.setOnLongClickListener(v -> { preguntarBorrarActividad(a); return true; });
             contenido.addView(t, separado(10));
         }
 
@@ -2202,9 +2197,10 @@ public class MainActivity extends Activity {
                     .setPositiveButton("Crear", (d, w) -> {
                         String n = nombre.getText().toString().trim().toUpperCase(Locale.ROOT);
                         if (n.isEmpty()) return;
-                        Object[] na = db.crearActividad(n);
+                        String datos = Nube.datosNueva(n, operador());
+                        Object[] na = db.crearActividad(n, datos);
                         int num = (Integer) na[0];
-                        nube.encolarActividad((String) na[1], n, operador());
+                        nube.encolarActividadDatos((String) na[1], datos, operador());
                         sincronizar(false);
                         prefs.edit().putInt("actividad", num).apply();
                         mostrar("ACTIVIDADES");
@@ -2213,10 +2209,141 @@ public class MainActivity extends Activity {
                     .show();
         });
         contenido.addView(nueva, separado(16));
-        TextView ayuda = texto("Pulsa una actividad para apuntar en ella. Mantén pulsado para borrarla (sus contactos se quedan en el LOG). "
-                + "Las actividades del radioclub se gestionan en el PC.", 12, GRIS, false);
+        TextView ayuda = texto("Toca una actividad para ver sus opciones: apuntar en ella, exportarla y compartirla, cambiarle el nombre o borrarla "
+                + "(sus contactos se quedan en el LOG). Las actividades del radioclub se gestionan en el PC.", 12, GRIS, false);
         ayuda.setPadding(0, dp(10), 0, 0);
         contenido.addView(ayuda);
+    }
+
+    /** Menú de una actividad (opción A elegida por Javier): sube desde abajo al tocarla. */
+    private void menuActividad(Db.Actividad a) {
+        android.app.Dialog dlg = new android.app.Dialog(this);
+        LinearLayout hoja = new LinearLayout(this);
+        hoja.setOrientation(LinearLayout.VERTICAL);
+        hoja.setPadding(dp(16), dp(16), dp(16), dp(20));
+        GradientDrawable fh = new GradientDrawable();
+        fh.setColor(TARJETA);
+        fh.setCornerRadii(new float[]{dp(18), dp(18), dp(18), dp(18), 0, 0, 0, 0});
+        hoja.setBackground(fh);
+        hoja.addView(texto(a.nombre, 18, NARANJA, true));
+        TextView sub = texto(a.contactos + " contactos", 12, GRIS, false);
+        sub.setPadding(0, dp(2), 0, dp(8));
+        hoja.addView(sub);
+        Button usar = boton("Apuntar en esta actividad", NARANJA, OSCURO);
+        usar.setOnClickListener(v -> {
+            dlg.dismiss();
+            prefs.edit().putInt("actividad", a.numeral).apply();
+            Toast.makeText(this, "Actividad en uso: " + a.nombre, Toast.LENGTH_SHORT).show();
+            mostrar("CONTACTO");   // directamente a apuntar
+        });
+        hoja.addView(usar, separado(0));
+        Button exp = boton("Exportar ADI y compartir", FONDO, TEXTO);
+        exp.setBackground(fondo(FONDO, BORDE, 12));
+        exp.setOnClickListener(v -> { dlg.dismiss(); exportarActividad(a); });
+        hoja.addView(exp, separado(8));
+        Button nom = boton("Cambiar el nombre", FONDO, TEXTO);
+        nom.setBackground(fondo(FONDO, BORDE, 12));
+        nom.setOnClickListener(v -> { dlg.dismiss(); renombrarActividad(a); });
+        hoja.addView(nom, separado(8));
+        Button bor = boton("Borrar actividad…", FONDO, Color.rgb(255, 138, 128));
+        bor.setBackground(fondo(FONDO, Color.rgb(107, 52, 52), 12));
+        bor.setOnClickListener(v -> { dlg.dismiss(); preguntarBorrarActividad(a); });
+        hoja.addView(bor, separado(8));
+        Button can = boton("Cancelar", TARJETA, GRIS);
+        can.setOnClickListener(v -> dlg.dismiss());
+        hoja.addView(can, separado(4));
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dlg.setContentView(hoja);
+        android.view.Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+        }
+        dlg.show();
+    }
+
+    private void preguntarBorrarActividad(Db.Actividad a) {
+        new AlertDialog.Builder(this)
+                .setTitle("Borrar actividad")
+                .setMessage("¿Borrar la actividad «" + a.nombre + "»?\n\nLos contactos NO se borran: se quedan en tu LOG.")
+                .setPositiveButton("Borrar", (d, w) -> {
+                    db.borrarActividad(a.numeral);
+                    if (a.uuid != null && !a.uuid.isEmpty()) { nube.encolarActividad(a.uuid, null, operador()); sincronizar(false); }
+                    if (prefs.getInt("actividad", 0) == a.numeral) prefs.edit().putInt("actividad", 0).apply();
+                    mostrar("ACTIVIDADES");
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Cambiar el nombre: se manda al PC con todos sus demás datos tal cual (tipo, puntos, umbrales...). */
+    private void renombrarActividad(Db.Actividad a) {
+        String datos = db.datosActividad(a.numeral);
+        if (datos.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Cambiar el nombre")
+                    .setMessage("Esta actividad llegó del PC antes de esta versión y el móvil aún no tiene todos sus datos (tipo, puntos...). "
+                            + "Sincroniza con el PC (Más → Sincronizar ahora con el PC) y vuelve a probar.")
+                    .setPositiveButton("Vale", null).show();
+            return;
+        }
+        EditText e = campo("Nombre de la actividad", false, 16);
+        e.setText(a.nombre);
+        e.setSelection(e.getText().length());
+        TextView nota = texto("Se cambia también en el PC al sincronizar. Los contactos siguen en la actividad.", 12, Color.GRAY, false);
+        new AlertDialog.Builder(this).setTitle("Cambiar el nombre").setView(caja(e, nota))
+                .setPositiveButton("Guardar", (d, w) -> {
+                    String n = e.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    if (n.isEmpty() || n.equals(a.nombre)) return;
+                    String nuevos = Nube.conNombre(datos, n);
+                    if (nuevos.isEmpty()) return;
+                    db.renombrarActividad(a.numeral, n, nuevos);
+                    if (a.uuid != null && !a.uuid.isEmpty()) { nube.encolarActividadDatos(a.uuid, nuevos, operador()); sincronizar(false); }
+                    Toast.makeText(this, "Nombre cambiado", Toast.LENGTH_SHORT).show();
+                    mostrar("ACTIVIDADES");
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    /** Exportar la actividad a ADI y compartirla, preguntando como el PC: toda la actividad o solo un operador. */
+    private void exportarActividad(Db.Actividad a) {
+        List<Db.Qso> todos = new ArrayList<>();
+        for (Db.Qso q : db.buscarLog("TODOS", "ACT", "", a.numeral, "", 1_000_000)) if (q.actividadNumeral == a.numeral) todos.add(q);
+        if (todos.isEmpty()) { Toast.makeText(this, "Esta actividad no tiene contactos", Toast.LENGTH_SHORT).show(); return; }
+        java.util.TreeSet<String> ops = new java.util.TreeSet<>();
+        for (Db.Qso q : todos) if (q.operador != null && !q.operador.isEmpty()) ops.add(q.operador);
+        android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+        android.widget.RadioButton rTodo = new android.widget.RadioButton(this), rOp = new android.widget.RadioButton(this);
+        rTodo.setText("Actividad completa (todos los contactos)");
+        rOp.setText("Solo los contactos de un operador:");
+        rTodo.setId(View.generateViewId());
+        rOp.setId(View.generateViewId());
+        g.addView(rTodo);
+        g.addView(rOp);
+        rTodo.setChecked(true);
+        android.widget.Spinner sp = new android.widget.Spinner(this);
+        List<String> lista = new ArrayList<>(ops);
+        if (lista.isEmpty()) lista.add(operador());
+        sp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lista));
+        int mio = lista.indexOf(operador());
+        if (mio >= 0) sp.setSelection(mio);
+        sp.setEnabled(false);
+        g.setOnCheckedChangeListener((gr, id) -> sp.setEnabled(id == rOp.getId()));
+        new AlertDialog.Builder(this).setTitle("Exportar actividad").setView(caja(g, sp))
+                .setPositiveButton("Exportar", (d, w) -> {
+                    List<Db.Qso> qs = todos;
+                    String op = null;
+                    if (rOp.isChecked() && sp.getSelectedItem() != null) {
+                        op = sp.getSelectedItem().toString();
+                        qs = new ArrayList<>();
+                        for (Db.Qso q : todos) if (op.equalsIgnoreCase(q.operador)) qs.add(q);
+                    }
+                    if (qs.isEmpty()) { Toast.makeText(this, "No hay contactos de " + op + " en esta actividad", Toast.LENGTH_SHORT).show(); return; }
+                    String base = a.nombre.replaceAll("[^A-Za-z0-9]+", "_") + (op == null ? "" : "_" + op.replaceAll("[^A-Za-z0-9]+", "_"));
+                    compartirAdi(qs, "actividad_" + base + "_" + ahoraUtc("yyyyMMdd_HHmm") + ".adi",
+                            "Actividad " + a.nombre + (op == null ? "" : " · " + op) + " (" + qs.size() + " contactos)", "Enviar la actividad (ADI)");
+                })
+                .setNegativeButton("Cancelar", null).show();
     }
 
     // ------------------------------------------------------------------ cuentas, ajustes y exportar
@@ -2348,18 +2475,23 @@ public class MainActivity extends Activity {
     private void exportarAdi() {
         List<Db.Qso> qs = db.todos();
         if (qs.isEmpty()) { Toast.makeText(this, "No hay contactos que exportar", Toast.LENGTH_SHORT).show(); return; }
+        compartirAdi(qs, "bitacora26_movil_" + ahoraUtc("yyyyMMdd_HHmm") + ".adi", "LOG Bitácora 26 móvil (" + qs.size() + " contactos)", "Enviar el LOG (ADI)");
+    }
+
+    /** Hace el ADI y abre la ventana de Android para compartirlo (WhatsApp, correo, Drive...). */
+    private void compartirAdi(List<Db.Qso> qs, String archivo, String asunto, String tituloVentana) {
         try {
             File dir = new File(getCacheDir(), "exportar");
             dir.mkdirs();
-            File f = new File(dir, "bitacora26_movil_" + ahoraUtc("yyyyMMdd_HHmm") + ".adi");
+            File f = new File(dir, archivo);
             try (FileOutputStream o = new FileOutputStream(f)) { o.write(Adi.exportar(qs, VERSION).getBytes(StandardCharsets.UTF_8)); }
             Uri uri = FileProvider.getUriForFile(this, "es.bitacora26.movil.archivos", f);
             Intent i = new Intent(Intent.ACTION_SEND);
             i.setType("application/octet-stream");
             i.putExtra(Intent.EXTRA_STREAM, uri);
-            i.putExtra(Intent.EXTRA_SUBJECT, "LOG Bitácora 26 móvil (" + qs.size() + " contactos)");
+            i.putExtra(Intent.EXTRA_SUBJECT, asunto);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(i, "Enviar el LOG (ADI)"));
+            startActivity(Intent.createChooser(i, tituloVentana));
         } catch (Exception e) {
             Toast.makeText(this, "No se pudo exportar: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }

@@ -36,14 +36,14 @@ final class Db extends SQLiteOpenHelper {
         int contactos;
     }
 
-    Db(Context c) { super(c, "bitacora26_movil.db", null, 6); }
+    Db(Context c) { super(c, "bitacora26_movil.db", null, 7); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE qsos (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, indicativo TEXT, fecha TEXT, hora TEXT, "
                 + "banda TEXT, modo TEXT, rst_s TEXT, rst_r TEXT, nombre TEXT, qth TEXT, grid TEXT, comentario TEXT, "
                 + "actividad_numeral INTEGER DEFAULT 0, actividad TEXT DEFAULT '', operador TEXT, creado INTEGER)");
         db.execSQL("CREATE TABLE actividades (numeral INTEGER PRIMARY KEY, nombre TEXT, uuid TEXT, creado INTEGER)");
-        onUpgrade(db, 1, 6);
+        onUpgrade(db, 1, 7);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) {
@@ -68,6 +68,8 @@ final class Db extends SQLiteOpenHelper {
         if (antes < 5) db.execSQL("ALTER TABLE qsos ADD COLUMN freq TEXT DEFAULT ''");
         // Todo lo que cambia aquí o llega de fuera, para pasárselo a otro móvil o tablet emparejado con este (Central)
         if (antes < 6) db.execSQL("CREATE TABLE IF NOT EXISTS cola_pares (id INTEGER PRIMARY KEY AUTOINCREMENT, linea TEXT, dev TEXT)");
+        // Todos los datos de cada actividad (tipo, puntos, umbrales...), para devolverlos enteros al PC al cambiarle el nombre
+        if (antes < 7) db.execSQL("ALTER TABLE actividades ADD COLUMN datos TEXT DEFAULT ''");
     }
 
     static String nuevoUuid() { return UUID.randomUUID().toString().replace("-", ""); }
@@ -253,14 +255,15 @@ final class Db extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(MAX(numeral), 0) + 1 FROM actividades", null)) { return c.moveToFirst() ? c.getInt(0) : 1; }
     }
 
-    /** Crea una actividad. Devuelve {numeral, uuid}. */
-    Object[] crearActividad(String nombre) {
+    /** Crea una actividad. Devuelve {numeral, uuid}. datos: lo mismo que se manda al PC. */
+    Object[] crearActividad(String nombre, String datos) {
         int n = siguienteNumeral();
         String uuid = nuevoUuid();
         ContentValues v = new ContentValues();
         v.put("numeral", n);
         v.put("nombre", nombre);
         v.put("uuid", uuid);
+        v.put("datos", datos == null ? "" : datos);
         v.put("creado", System.currentTimeMillis());
         getWritableDatabase().insert("actividades", null, v);
         return new Object[]{n, uuid};
@@ -271,6 +274,23 @@ final class Db extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         db.execSQL("UPDATE qsos SET actividad_numeral = 0, act_uuid = '' WHERE actividad_numeral = ?", new Object[]{numeral});
         db.delete("actividades", "numeral = ?", new String[]{String.valueOf(numeral)});
+    }
+
+    /** Los datos completos de la actividad tal como los conoce el PC ("" si llegó antes de la 0.16 y aún no se han vuelto a traer). */
+    String datosActividad(int numeral) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(datos,'') FROM actividades WHERE numeral = ?", new String[]{String.valueOf(numeral)})) {
+            return c.moveToFirst() ? c.getString(0) : "";
+        }
+    }
+
+    /** Cambia el nombre de la actividad (y el de sus contactos), y guarda los datos que se mandan al PC. */
+    void renombrarActividad(int numeral, String nombre, String datos) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("nombre", nombre);
+        v.put("datos", datos);
+        db.update("actividades", v, "numeral = ?", new String[]{String.valueOf(numeral)});
+        db.execSQL("UPDATE qsos SET actividad = ? WHERE actividad_numeral = ?", new Object[]{nombre, numeral});
     }
 
     String nombreActividad(int numeral) {
@@ -453,6 +473,8 @@ final class Db extends SQLiteOpenHelper {
             return;
         }
         String nombre = x.getOrDefault("nombre", "ACTIVIDAD");
+        String datos;
+        try { datos = Nube.codificar(x); } catch (Exception e) { datos = ""; }
         if (numeral < 0) {
             int n;
             try (Cursor c = db.rawQuery("SELECT COALESCE(MAX(numeral), 0) + 1 FROM actividades", null)) { n = c.moveToFirst() ? c.getInt(0) : 1; }
@@ -461,10 +483,12 @@ final class Db extends SQLiteOpenHelper {
             v.put("nombre", nombre);
             v.put("uuid", uuid);
             v.put("creado", System.currentTimeMillis());
+            v.put("datos", datos);
             db.insert("actividades", null, v);
         } else {
             ContentValues v = new ContentValues();
             v.put("nombre", nombre);
+            v.put("datos", datos);
             db.update("actividades", v, "uuid = ?", new String[]{uuid});
             db.execSQL("UPDATE qsos SET actividad = ? WHERE actividad_numeral = ?", new Object[]{nombre, numeral});
         }

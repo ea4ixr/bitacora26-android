@@ -53,6 +53,15 @@ final class Wifi {
 
     private void guardarPcs(JSONObject p) { prefs.edit().putString("wifiPcs", p.toString()).apply(); }
 
+    /** En la próxima sincronización se trae otra vez todo el LOG de cada PC (para tener los datos completos de las actividades). */
+    void traerTodoOtraVez() {
+        try {
+            JSONObject t = pcs();
+            for (java.util.Iterator<String> it = t.keys(); it.hasNext(); ) t.getJSONObject(it.next()).put("completo", true);
+            guardarPcs(t);
+        } catch (Exception ignored) { }
+    }
+
     boolean emparejado() { return pcs().length() > 0; }
 
     void olvidar(String equipo) {
