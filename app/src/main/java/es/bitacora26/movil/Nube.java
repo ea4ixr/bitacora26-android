@@ -225,6 +225,14 @@ final class Nube {
         try { firmado(cuenta, "cluster_off", new JSONObject()); } catch (Exception ignored) { }
     }
 
+    /**
+     * Las listas del Cluster de Bitácora 26, igual que las pide el PC: «cluster_ver» (operadores con ON AIR),
+     * «cb_ver» (Cluster CB) y «dx_ver» (anuncios DX de los usuarios). Devuelve la respuesta (con _codigo) o null sin conexión.
+     */
+    JSONObject verCluster(String accion) {
+        try { return firmado(cuenta(), accion, new JSONObject()); } catch (Exception e) { return null; }
+    }
+
     void desconectar() { prefs.edit().remove("cuenta").apply(); }
 
     // ------------------------------------------------------------------ líneas (mismo formato que el PC)

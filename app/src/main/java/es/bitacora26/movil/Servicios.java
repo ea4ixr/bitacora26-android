@@ -240,14 +240,62 @@ final class Servicios {
         return m.find() ? recorta(m.group(1)) : recorta(b);
     }
 
-    /** Club Log: como en el PC, a través de la pasarela de bitacora26.es (la clave de programa no va dentro de la app). */
+    /**
+     * Club Log: como el PC desde la 1.91, cada contacto sube directamente a Club Log desde la conexión de cada usuario
+     * (sin pasar por bitacora26.es), con su correo y su contraseña de aplicación. La clave de programa va cifrada igual que
+     * en el PC (AES-GCM con una frase interna); cifrarla solo impide leerla a simple vista.
+     */
+    static final String CLUBLOG_URL = "https://clublog.org/realtime.php";
+    private static final String CLUBLOG_API_CIFRADA = "+62MOwd3E6QBXDYRF0h+D5FR8v+N9nuame2HV3UEZQ+/30JsPonaoB0LnppdWpawXqOA/SsGUugDFk19vW//mUFayUc=";
+    private static volatile String claveClubLog;
+
+    /** Descifra la clave de programa de Club Log (solo en memoria, nunca se guarda ni se muestra). */
+    static synchronized String claveProgramaClubLog() throws Exception {
+        if (claveClubLog != null) return claveClubLog;
+        byte[] todo = android.util.Base64.decode(CLUBLOG_API_CIFRADA, android.util.Base64.DEFAULT);
+        byte[] iv = java.util.Arrays.copyOfRange(todo, 0, 12), ct = java.util.Arrays.copyOfRange(todo, 12, todo.length);
+        byte[] k = pbkdf2Sha256("Bitacora26-ClubLog-2026".getBytes(StandardCharsets.UTF_8), "b26-clublog-sal".getBytes(StandardCharsets.UTF_8), 120000, 32);
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(k, "AES"), new javax.crypto.spec.GCMParameterSpec(128, iv));
+        claveClubLog = new String(c.doFinal(ct), StandardCharsets.UTF_8);
+        return claveClubLog;
+    }
+
+    /** PBKDF2 con HMAC-SHA256 (el mismo cálculo que hace el PC; hecho a mano porque los Android antiguos no lo traen). */
+    static byte[] pbkdf2Sha256(byte[] frase, byte[] sal, int vueltas, int largo) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(frase, "HmacSHA256"));
+        byte[] r = new byte[largo];
+        int hechos = 0;
+        for (int bloque = 1; hechos < largo; bloque++) {
+            mac.update(sal);
+            mac.update(new byte[]{(byte) (bloque >>> 24), (byte) (bloque >>> 16), (byte) (bloque >>> 8), (byte) bloque});
+            byte[] u = mac.doFinal(), t = u.clone();
+            for (int i = 1; i < vueltas; i++) {
+                u = mac.doFinal(u);
+                for (int j = 0; j < t.length; j++) t[j] ^= u[j];
+            }
+            int n = Math.min(t.length, largo - hechos);
+            System.arraycopy(t, 0, r, hechos, n);
+            hechos += n;
+        }
+        return r;
+    }
+
     private String subirClubLog(Db.Qso q, String est, String miGrid) throws Exception {
         String mail = s("CLUBLOG_EMAIL"), pwd = datos().optString("CLUBLOG_PWD", ""), call = s("CLUBLOG_CALL");
         if (mail.isEmpty() || pwd.isEmpty()) return "faltan el e-mail o la contraseña";
         if (call.isEmpty()) call = est;
-        String[] r = enviar("https://bitacora26.es/api/clublog", formulario("email", mail, "password", pwd, "callsign", call, "adif", registroAdif(q, call, null, miGrid)));
-        if (r[0].equals("200")) return null;
-        if (r[0].equals("502") || r[0].equals("503")) return "no se puede llegar a Club Log ahora mismo";
+        String[] r = enviar(CLUBLOG_URL, formulario("email", mail, "password", pwd, "callsign", call,
+                "api", claveProgramaClubLog(), "adif", registroAdif(q, call, null, miGrid)));
+        if (r[0].equals("200")) return null;   // "OK", "Dupe" o "Updated QSO"
+        if (r[0].equals("502") || r[0].equals("503")) return "Club Log no responde ahora mismo";
+        if (r[0].equals("403") || r[1].startsWith("Login rejected")) {
+            // Club Log pide no insistir con datos rechazados: se desactiva la subida hasta que se revisen (como el PC)
+            try { JSONObject todo = datos(); todo.put("CLUBLOG_SUBIR_AUTO", "0"); guardar(todo); } catch (Exception ignored) { }
+            return "Club Log ha rechazado el acceso (" + r[0] + "). Se ha desactivado la subida a Club Log: revisa el e-mail "
+                    + "y la contraseña en Servicios online y vuelve a poner «Sube cada contacto: SÍ»";
+        }
         return recorta(r[1]);
     }
 

@@ -62,7 +62,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.14";
+    static final String VERSION = "0.15";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -175,6 +175,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        if (aireEnMarcha) pararAire();   // con la app en segundo plano no se gastan datos ni batería
         ui.removeCallbacks(latido);
         ui.removeCallbacks(syncPeriodica);
     }
@@ -186,6 +187,7 @@ public class MainActivity extends Activity {
         mirarActualizacion(false);
         ui.removeCallbacks(syncPeriodica);
         ui.postDelayed(syncPeriodica, System.currentTimeMillis() - prefs.getLong("ultimaSync", 0) > 60_000 ? 500 : 300_000);
+        if ("AIRE".equals(pantalla) && !aireEnMarcha && marco != null) mostrar("AIRE");   // vuelve a conectar al volver a la app
     }
 
     // ------------------------------------------------------------------ sin cobertura
@@ -417,6 +419,9 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ navegación: 5 pestañas
 
     void mostrar(String p) {
+        if (!"AIRE".equals(p) && aireEnMarcha) pararAire();   // al salir de «En el aire» se cierran el clúster y PSK Reporter
+        listaCluster = null; pestanasCluster = null; estadoCluster = null; pieCluster = null;
+        tablaProp = null; mapaProp = null; lPsk = null; lClu = null; lPrev = null;
         pantalla = p;
         marco.removeAllViews();
         mapa = null;
@@ -701,6 +706,23 @@ public class MainActivity extends Activity {
 
         EditText coment = campo("Comentario", false, 16);
         contenido.addView(coment, separado(10));
+
+        // Viene de tocar un aviso de «En el aire»: frecuencia e indicativo puestos; sus datos se buscan como al escribirlo
+        if (preparado != null) {
+            String[] pr = preparado;
+            preparado = null;
+            if (!pr[1].isEmpty()) frec.setText(pr[1]);
+            ind.setText(pr[0]);
+            ind.setSelection(ind.getText().length());
+            // Cuando termine la búsqueda normal, se completa con lo que da el Cluster de Bitácora 26 (solo lo vacío), como el PC
+            if (!pr[2].isEmpty() || !pr[3].isEmpty() || !pr[4].isEmpty()) ui.postDelayed(() -> {
+                if (!pr[0].equalsIgnoreCase(ind.getText().toString().trim())) return;
+                if (nombre.getText().length() == 0 && !pr[2].isEmpty()) nombre.setText(pr[2].toUpperCase(Locale.ROOT));
+                if (qth.getText().length() == 0 && !pr[3].isEmpty()) qth.setText(pr[3].toUpperCase(Locale.ROOT));
+                if (grid.getText().length() == 0 && !pr[4].isEmpty()) grid.setText(pr[4].toUpperCase(Locale.ROOT));
+                pintarPais.run();
+            }, 1500);
+        }
 
 
         Button guardar = boton("Guardar contacto", NARANJA, OSCURO);
@@ -1152,10 +1174,693 @@ public class MainActivity extends Activity {
         t.addView(texto(onAir ? "ON AIR: estás en el Cluster de Bitácora 26 como " + indicativoOnAir() : "No estás ON AIR", 16, onAir ? ROJO : TEXTO, true));
         t.addView(texto("El botón ON AIR está en la pestaña Contacto, al lado de HF y CB.", 13, GRIS, false));
         contenido.addView(t, separado(8));
-        TextView n = texto("En las siguientes versiones de la app llegan aquí: la lista del Cluster (Bitácora 26, DX Fun y CB), "
-                + "tu emisora por cable USB, FT8 y FT4, y el mapa de propagación.", 13, GRIS, false);
-        n.setPadding(0, dp(14), 0, 0);
+
+        // Clúster o Propagación
+        String vista = prefs.getString("aireVista", "CLUSTER");
+        LinearLayout cambio = new LinearLayout(this);
+        cambio.setOrientation(LinearLayout.HORIZONTAL);
+        cambio.setBaselineAligned(false);
+        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propagación"}}) {
+            Button b = ficha(v[1], v[0].equals(vista));
+            b.setOnClickListener(x -> { prefs.edit().putString("aireVista", v[0]).apply(); mostrar("AIRE"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
+            p.rightMargin = dp(6);
+            cambio.addView(b, p);
+        }
+        contenido.addView(cambio, separado(12));
+
+        if ("PROPAGACION".equals(vista)) pantallaPropagacion(); else pantallaCluster();
+        arrancarAire();
+
+        TextView n = texto("En las siguientes versiones de la app llegan aquí: tu emisora por cable USB, y FT8 y FT4.", 13, GRIS, false);
+        n.setPadding(0, dp(18), 0, 0);
         contenido.addView(n);
+    }
+
+    // ------------------------------------------------------------------ EN EL AIRE: Clúster (como la ventana Cluster del PC)
+
+    private ClusterDx clusterDx;
+    private final List<ClusterDx.Aviso> avisosInternet = new ArrayList<>();
+    private final Map<String, String> estadosCluster = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Boolean> conectadosCluster = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile List<ClusterDx.Aviso> avisosB26 = new ArrayList<>(), avisosCb = new ArrayList<>(), avisosDxB26 = new ArrayList<>();
+    private volatile String motivoB26 = "";
+    private volatile boolean cbConectado = false, cambiosCluster = true, aireEnMarcha = false;
+    private LinearLayout listaCluster, pestanasCluster;
+    private TextView estadoCluster, pieCluster;
+    private boolean filtrosCluster = false;
+    private int segundosAire = 0;
+    private static Map<String, String> continentes;
+
+    static final String[] CL_BANDAS = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm", "CB"};
+    static final String[] CL_MODOS = {"Fonía", "CW", "FT8", "FT4", "RTTY", "Otros digitales"};
+    static final String[][] CL_CONTS = {{"EU", "Europa"}, {"AF", "África"}, {"AS", "Asia"}, {"NA", "N. América"}, {"SA", "S. América"}, {"OC", "Oceanía"}, {"AN", "Antártida"}};
+    static final String[] CL_ULTIMOS = {"15 min", "30 min", "60 min", "2 horas", "Todo"};
+
+    /** Continente de una entidad DXCC (la misma lista que el PC: continentes_dxcc.txt). */
+    private String continente(String entidad) {
+        synchronized (MainActivity.class) {
+            if (continentes == null) {
+                continentes = new HashMap<>();
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(getAssets().open("continentes_dxcc.txt"), StandardCharsets.UTF_8))) {
+                    for (String l; (l = br.readLine()) != null; ) {
+                        if (l.startsWith("#")) continue;
+                        int i = l.lastIndexOf('|');
+                        if (i > 0) continentes.put(l.substring(0, i), l.substring(i + 1).trim());
+                    }
+                } catch (Exception ignored) { }
+            }
+        }
+        String c = entidad == null ? null : continentes.get(entidad);
+        return c == null ? "" : c;
+    }
+
+    private final ClusterDx.Paises paisesCluster = new ClusterDx.Paises() {
+        @Override public String[] de(String indicativo, String banda) { return Paises.de(MainActivity.this, indicativo, banda); }
+        @Override public String continente(String entidad) { return MainActivity.this.continente(entidad); }
+    };
+
+    /** Conecta lo que hace falta mientras se está en «En el aire» (como el PC: solo con la ventana abierta). */
+    private void arrancarAire() {
+        if (clusterDx == null) clusterDx = new ClusterDx(new ClusterDx.Oyente() {
+            @Override public void aviso(ClusterDx.Aviso a) {
+                synchronized (avisosInternet) {
+                    // El mismo aviso repetido (p. ej. el historial al volver a conectar) no se apunta dos veces
+                    for (ClusterDx.Aviso x : avisosInternet)
+                        if (x.ms == a.ms && x.hz == a.hz && x.dx.equals(a.dx) && x.avisa.equals(a.avisa) && x.fuente.equals(a.fuente)) return;
+                    avisosInternet.add(0, a);
+                    // Límite POR clúster (como el PC): RBN manda muchísimos
+                    int deEste = 0;
+                    for (ClusterDx.Aviso x : avisosInternet) if (x.fuente.equals(a.fuente)) deEste++;
+                    for (int i = avisosInternet.size() - 1; i >= 0 && deEste > 1500; i--)
+                        if (avisosInternet.get(i).fuente.equals(a.fuente)) { avisosInternet.remove(i); deEste--; }
+                }
+                cambiosCluster = true;
+            }
+            @Override public void estado(String id, boolean ok, String texto) {
+                estadosCluster.put(id, texto);
+                conectadosCluster.put(id, ok);
+                cambiosCluster = true;
+            }
+        }, paisesCluster);
+        String op = operador();
+        String pest = prefs.getString("clPest", "");
+        boolean cluster = !"PROPAGACION".equals(prefs.getString("aireVista", "CLUSTER"));
+        // URE y DXFun siempre (también cuentan los anuncios de fonía para Propagación); RBN solo mirando su pestaña (manda muchísimos)
+        for (ClusterDx.Fuente f : ClusterDx.FUENTES) {
+            if (!"RBN".equals(f.id) || (cluster && "RBN".equals(pest))) {
+                String propio = servicios.s("CLUSTER_" + f.id + "_CALL").toUpperCase(Locale.ROOT);
+                clusterDx.conectar(f, propio.isEmpty() ? op : propio, servicios.datos().optString("CLUSTER_" + f.id + "_PWD", ""));
+            } else clusterDx.parar(f.id);
+        }
+        if ("PROPAGACION".equals(prefs.getString("aireVista", "CLUSTER"))) arrancarPsk(); else pararPsk();
+        cambiosCluster = true;
+        if (!aireEnMarcha) {
+            aireEnMarcha = true;
+            segundosAire = 0;
+            ui.removeCallbacks(relojAire);
+            ui.post(relojAire);
+        }
+    }
+
+    /** Al salir de «En el aire» (o al dejar la app) se cierra todo: no se gastan datos ni batería. */
+    private void pararAire() {
+        aireEnMarcha = false;
+        ui.removeCallbacks(relojAire);
+        if (clusterDx != null) clusterDx.pararTodo();
+        pararPsk();
+        listaCluster = null; pestanasCluster = null; estadoCluster = null; pieCluster = null;
+        tablaProp = null; mapaProp = null; lPsk = null; lClu = null; lPrev = null;
+    }
+
+    /** Cada segundo mientras se ve «En el aire»: cada 15 s se pide la lista de Bitácora 26; la pantalla se repinta si hay cambios. */
+    private final Runnable relojAire = new Runnable() {
+        @Override public void run() {
+            if (!aireEnMarcha) return;
+            if (segundosAire % 15 == 0) hiloCluster.execute(MainActivity.this::leerListasB26);
+            segundosAire++;
+            if (listaCluster != null && cambiosCluster && segundosAire % 2 == 0) { cambiosCluster = false; pintarCluster(); }
+            if (tablaProp != null && segundosAire % 3 == 1) pintarPropagacion();
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    /** Bitácora 26: operadores con ON AIR, anuncios DX de los usuarios y Cluster CB (lo mismo que pide el PC). */
+    private void leerListasB26() {
+        if (!nube.conectada()) {
+            motivoB26 = "necesitas conectar tu cuenta de Bitácora 26 (Más → Cluster)";
+            avisosB26 = new ArrayList<>(); avisosCb = new ArrayList<>(); avisosDxB26 = new ArrayList<>();
+            cbConectado = false;
+            cambiosCluster = true;
+            return;
+        }
+        org.json.JSONObject r = nube.verCluster("cluster_ver");
+        if (r != null && r.optInt("_codigo") == 200) {
+            List<ClusterDx.Aviso> l = new ArrayList<>();
+            org.json.JSONArray a = r.optJSONArray("operadores");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                org.json.JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                String op = o.optString("op", "").toUpperCase(Locale.ROOT);
+                long tx = o.optLong("tx", 0);
+                String banda = tx > 0 ? ClusterDx.banda(tx) : o.optString("banda", "");
+                if (banda.isEmpty()) banda = o.optString("banda", "");
+                String m = o.optString("modo", "");
+                String modo = m.trim().isEmpty() ? (tx > 0 ? ClusterDx.modo(tx, "") : "") : m.toUpperCase(Locale.ROOT);
+                String[] p = Paises.de(this, op, banda);
+                String entidad = p == null ? "" : p[1];
+                long desde = o.optLong("desde", 0);
+                ClusterDx.Aviso av = new ClusterDx.Aviso(desde > 0 ? desde * 1000 : System.currentTimeMillis(), tx, op, modo,
+                        o.optString("info", ""), "", "Bitácora 26", p == null ? "" : p[0], entidad, continente(entidad), banda);
+                av.nombre = o.optString("nombre", ""); av.qth = o.optString("qth", ""); av.grid = o.optString("grid", "");
+                l.add(av);
+            }
+            avisosB26 = l;
+            motivoB26 = "";
+        } else {
+            motivoB26 = r == null ? "sin conexión con Bitácora 26" : Nube.error(r);
+        }
+        org.json.JSONObject rc = nube.verCluster("cb_ver");
+        cbConectado = rc != null && rc.optInt("_codigo") == 200;
+        if (cbConectado) avisosCb = anunciosB26(rc, "Cluster CB", true);
+        org.json.JSONObject rd = nube.verCluster("dx_ver");
+        if (rd != null && rd.optInt("_codigo") == 200) avisosDxB26 = anunciosB26(rd, "Bitácora 26", false);
+        cambiosCluster = true;
+    }
+
+    private List<ClusterDx.Aviso> anunciosB26(org.json.JSONObject r, String fuente, boolean cb) {
+        List<ClusterDx.Aviso> l = new ArrayList<>();
+        org.json.JSONArray a = r.optJSONArray("anuncios");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            org.json.JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            String dx = o.optString("dx", "").toUpperCase(Locale.ROOT);
+            long hz = o.optLong("hz", 0);
+            String banda = cb ? "CB" : ClusterDx.banda(hz);
+            String[] p = Paises.de(this, dx, banda);
+            String entidad = p == null ? "" : p[1];
+            String iso = cb && !o.optString("pais", "").isEmpty() ? o.optString("pais", "").toLowerCase(Locale.ROOT) : (p == null ? "" : p[0]);
+            l.add(new ClusterDx.Aviso(o.optLong("t", 0) * 1000, hz, dx, o.optString("modo", ""), o.optString("info", ""),
+                    o.optString("anuncia", ""), fuente, iso, entidad, continente(entidad), banda));
+        }
+        return l;
+    }
+
+    private List<ClusterDx.Aviso> todosLosAvisos() {
+        List<ClusterDx.Aviso> l = new ArrayList<>(avisosB26);
+        l.addAll(avisosCb);
+        l.addAll(avisosDxB26);
+        synchronized (avisosInternet) { l.addAll(avisosInternet); }
+        return l;
+    }
+
+    private java.util.Set<String> conjunto(String clave) {
+        java.util.Set<String> s = new java.util.LinkedHashSet<>();
+        for (String x : prefs.getString(clave, "").split(",")) if (!x.isEmpty()) s.add(x);
+        return s;
+    }
+
+    /** Fila de botones para elegir varios a la vez (como los filtros del PC): «Todas» quita lo demás. */
+    private LinearLayout fichasVarias(String[] ids, String[] textos, String clave, String textoTodas) {
+        java.util.Set<String> sel = conjunto(clave);
+        List<String> todosIds = new ArrayList<>(), todosTextos = new ArrayList<>();
+        todosIds.add("*"); todosTextos.add(textoTodas);
+        for (int i = 0; i < ids.length; i++) { todosIds.add(ids[i]); todosTextos.add(textos == null ? (ids[i].equals("CB") ? "CB (11m)" : ids[i]) : textos[i]); }
+        LinearLayout todo = new LinearLayout(this);
+        todo.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout fila = null;
+        int porFila = 4;
+        for (int i = 0; i < todosIds.size(); i++) {
+            if (i % porFila == 0) {
+                fila = new LinearLayout(this);
+                fila.setOrientation(LinearLayout.HORIZONTAL);
+                fila.setBaselineAligned(false);
+                todo.addView(fila, separado(i == 0 ? 0 : 6));
+            }
+            String id = todosIds.get(i);
+            boolean si = id.equals("*") ? sel.isEmpty() : sel.contains(id);
+            Button b = ficha(todosTextos.get(i), si);
+            b.setTextSize(12);
+            b.setPadding(dp(2), 0, dp(2), 0);
+            b.setMinWidth(0);
+            b.setOnClickListener(v -> {
+                java.util.Set<String> s = conjunto(clave);
+                if (id.equals("*")) s.clear();
+                else if (!s.remove(id)) s.add(id);
+                prefs.edit().putString(clave, String.join(",", s)).apply();
+                mostrar("AIRE");
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
+            p.rightMargin = dp(6);
+            fila.addView(b, p);
+        }
+        int resto = todosIds.size() % porFila;
+        if (resto != 0 && fila != null)
+            for (int i = resto; i < porFila; i++) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1); p.rightMargin = dp(6); fila.addView(new View(this), p); }
+        return todo;
+    }
+
+    private void pantallaCluster() {
+        // Pestañas: Todos, Bitácora 26, Cluster CB, URE, DXFun y RBN (como en el PC)
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        pestanasCluster = new LinearLayout(this);
+        pestanasCluster.setOrientation(LinearLayout.HORIZONTAL);
+        hs.addView(pestanasCluster);
+        contenido.addView(hs, separado(12));
+        estadoCluster = texto("", 12, GRIS, false);
+        estadoCluster.setPadding(0, dp(6), 0, 0);
+        contenido.addView(estadoCluster);
+
+        // Filtros: banda, modo, continente y «Últimos» (los del PC)
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setBaselineAligned(false);
+        fila.setGravity(Gravity.CENTER_VERTICAL);
+        Button bf = ficha(filtrosCluster ? "Ocultar filtros" : "Filtros", false);
+        if (filtrosCluster) bf.setBackground(fondo(TARJETA, NARANJA, 10));
+        bf.setOnClickListener(v -> { filtrosCluster = !filtrosCluster; mostrar("AIRE"); });
+        fila.addView(bf, new LinearLayout.LayoutParams(-2, dp(44)));
+        java.util.Set<String> fb = conjunto("clF_BANDA"), fm = conjunto("clF_MODO"), fc = conjunto("clF_CONT");
+        String res = (fb.isEmpty() ? "Todas las bandas" : String.join(", ", fb)) + " · " + (fm.isEmpty() ? "todos los modos" : String.join(", ", fm))
+                + (fc.isEmpty() ? "" : " · " + String.join(", ", fc)) + " · " + prefs.getString("clUltimos", "30 min");
+        TextView resumen = texto("  " + res, 12, GRIS, false);
+        resumen.setMaxLines(2);
+        fila.addView(resumen, new LinearLayout.LayoutParams(0, -2, 1));
+        contenido.addView(fila, separado(10));
+        if (filtrosCluster) {
+            LinearLayout panel = tarjeta();
+            panel.addView(rotulo("BANDA"));
+            panel.addView(fichasVarias(CL_BANDAS, null, "clF_BANDA", "Todas"));
+            panel.addView(rotulo("MODO"));
+            panel.addView(fichasVarias(CL_MODOS, null, "clF_MODO", "Todos"));
+            String[] ids = new String[CL_CONTS.length], nombres = new String[CL_CONTS.length];
+            for (int i = 0; i < CL_CONTS.length; i++) { ids[i] = CL_CONTS[i][0]; nombres[i] = CL_CONTS[i][1]; }
+            panel.addView(rotulo("CONTINENTE"));
+            panel.addView(fichasVarias(ids, nombres, "clF_CONT", "Todos"));
+            panel.addView(rotulo("ÚLTIMOS"));
+            panel.addView(fichas(CL_ULTIMOS, prefs.getString("clUltimos", "30 min"), x -> { prefs.edit().putString("clUltimos", x).apply(); mostrar("AIRE"); }));
+            Button quitar = ficha("Quitar filtros", false);
+            quitar.setOnClickListener(v -> {
+                prefs.edit().remove("clF_BANDA").remove("clF_MODO").remove("clF_CONT").apply();
+                mostrar("AIRE");
+            });
+            panel.addView(quitar, separado(12));
+            contenido.addView(panel, separado(8));
+        }
+
+        TextView ayuda = texto("Toca un aviso: se prepara el contacto con su indicativo, frecuencia, banda y modo.", 11, GRIS, false);
+        ayuda.setPadding(0, dp(8), 0, dp(4));
+        contenido.addView(ayuda);
+        listaCluster = new LinearLayout(this);
+        listaCluster.setOrientation(LinearLayout.VERTICAL);
+        contenido.addView(listaCluster);
+        pieCluster = texto("", 11, GRIS, false);
+        pieCluster.setPadding(0, dp(6), 0, 0);
+        contenido.addView(pieCluster);
+        pintarCluster();
+    }
+
+    private static String nombrePestana(String id) {
+        if (id.isEmpty()) return "Todos";
+        if (id.equals("B26")) return "Bitácora 26";
+        if (id.equals("CBB")) return "Cluster CB";
+        ClusterDx.Fuente f = ClusterDx.fuente(id);
+        return f == null ? id : f.nombre;
+    }
+
+    /** La lista, como rellenar() de la ventana Cluster del PC. */
+    private void pintarCluster() {
+        if (listaCluster == null) return;
+        String pest = prefs.getString("clPest", "");
+        String fuentePest = pest.isEmpty() ? null : nombrePestana(pest);
+        java.util.Set<String> bandas = conjunto("clF_BANDA"), modos = conjunto("clF_MODO"), conts = conjunto("clF_CONT");
+        String u = prefs.getString("clUltimos", "30 min");
+        long limite = "15 min".equals(u) ? 15 : "60 min".equals(u) ? 60 : "2 horas".equals(u) ? 120 : "Todo".equals(u) ? 100_000 : 30;
+        long desde = System.currentTimeMillis() - limite * 60_000;
+        List<ClusterDx.Aviso> todos = todosLosAvisos();
+        // Los operadores con ON AIR están en el aire AHORA: no les afecta «Últimos»
+        java.util.Set<ClusterDx.Aviso> enElAire = new java.util.HashSet<>(avisosB26);
+        // Los clústeres repiten los mismos avisos: en «Todos» cada estación sale una vez, con todos los clústeres que la avisan
+        Map<String, java.util.TreeSet<String>> quienAvisa = new HashMap<>();
+        for (ClusterDx.Aviso a : todos) if (a.ms >= desde || enElAire.contains(a)) {
+            java.util.TreeSet<String> s = quienAvisa.get(a.dx + "|" + a.banda);
+            if (s == null) { s = new java.util.TreeSet<>(); quienAvisa.put(a.dx + "|" + a.banda, s); }
+            s.add(a.fuente);
+        }
+        // Lo más nuevo arriba
+        java.util.Collections.sort(todos, (x, y) -> Long.compare(y.ms, x.ms));
+        List<ClusterDx.Aviso> visibles = new ArrayList<>();
+        java.util.Set<String> vistos = new java.util.HashSet<>(), contados = new java.util.HashSet<>();
+        Map<String, Integer> cuenta = new HashMap<>();
+        int total = 0;
+        for (ClusterDx.Aviso a : todos) {
+            Integer n = cuenta.get(a.fuente);
+            cuenta.put(a.fuente, n == null ? 1 : n + 1);
+            if (contados.add(a.dx + "|" + a.banda)) { Integer t = cuenta.get(""); cuenta.put("", t == null ? 1 : t + 1); }
+            if (fuentePest != null && !a.fuente.equals(fuentePest)) continue;
+            total++;
+            if (a.ms < desde && !enElAire.contains(a)) continue;
+            if (!bandas.isEmpty() && !bandas.contains(a.banda)) continue;
+            if (!modos.isEmpty() && !(modos.contains(a.modo) || modos.contains("Fonía") && ClusterDx.esFonia(a.modo))) continue;
+            if (!conts.isEmpty() && !conts.contains(a.continente)) continue;
+            if (fuentePest == null && !vistos.add(a.dx + "|" + a.banda)) continue;
+            visibles.add(a);
+        }
+        if (fuentePest == null) total = contados.size();
+
+        // Pestañas con su punto (verde = conectado) y el número de avisos
+        pestanasCluster.removeAllViews();
+        for (String id : new String[]{"", "B26", "CBB", "URE", "DXFUN", "RBN"}) {
+            String nom = nombrePestana(id);
+            Integer n = cuenta.get(id.isEmpty() ? "" : nom);
+            boolean ok = id.isEmpty() || (id.equals("B26") ? motivoB26.isEmpty() && nube.conectada() : id.equals("CBB") ? cbConectado : Boolean.TRUE.equals(conectadosCluster.get(id)));
+            Button b = ficha((id.isEmpty() ? "" : (ok ? "● " : "○ ")) + nom + "  " + (n == null ? 0 : n), id.equals(pest));
+            b.setTextSize(13);
+            if (!id.equals(pest) && !id.isEmpty()) b.setTextColor(ok ? TEXTO : GRIS);
+            b.setOnClickListener(v -> { prefs.edit().putString("clPest", id).apply(); mostrar("AIRE"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(44));
+            p.rightMargin = dp(6);
+            pestanasCluster.addView(b, p);
+        }
+        // Cómo está la conexión de la pestaña elegida
+        String est;
+        if (pest.isEmpty()) {
+            StringBuilder s = new StringBuilder();
+            for (String id : new String[]{"URE", "DXFUN"}) s.append(s.length() > 0 ? " · " : "").append(nombrePestana(id)).append(": ").append(estadosCluster.containsKey(id) ? estadosCluster.get(id) : "conectando…");
+            s.append(" · Bitácora 26: ").append(motivoB26.isEmpty() ? (nube.conectada() ? "conectado" : "sin cuenta") : motivoB26);
+            est = s.toString();
+        } else if (pest.equals("B26") || pest.equals("CBB")) {
+            est = !motivoB26.isEmpty() ? motivoB26 : pest.equals("CBB") && !cbConectado ? "conectando…" : "conectado a Bitácora 26";
+        } else est = estadosCluster.containsKey(pest) ? estadosCluster.get(pest) : "conectando…";
+        if (estadoCluster != null) estadoCluster.setText(est);
+
+        listaCluster.removeAllViews();
+        int max = Math.min(visibles.size(), 200);
+        for (int i = 0; i < max; i++) {
+            ClusterDx.Aviso a = visibles.get(i);
+            listaCluster.addView(filaAviso(a, quienAvisa.get(a.dx + "|" + a.banda)), separado(i == 0 ? 0 : 6));
+        }
+        if (visibles.isEmpty()) listaCluster.addView(texto(todos.isEmpty() ? "Esperando avisos…" : "No hay avisos con estos filtros.", 14, GRIS, false));
+        if (pieCluster != null) pieCluster.setText("Mostrando " + max + " de " + total + " avisos");
+    }
+
+    private static final Map<String, Integer> COLOR_MODO = new HashMap<>();
+    static {
+        COLOR_MODO.put("CW", Color.rgb(230, 110, 96)); COLOR_MODO.put("SSB", Color.rgb(108, 180, 255)); COLOR_MODO.put("FT8", Color.rgb(95, 211, 138));
+        COLOR_MODO.put("FT4", Color.rgb(77, 208, 190)); COLOR_MODO.put("RTTY", Color.rgb(199, 155, 255)); COLOR_MODO.put("FM", Color.rgb(255, 176, 46));
+        COLOR_MODO.put("AM", Color.rgb(255, 176, 46)); COLOR_MODO.put("USB", Color.rgb(108, 180, 255)); COLOR_MODO.put("LSB", Color.rgb(108, 180, 255));
+    }
+
+    private View filaAviso(ClusterDx.Aviso a, java.util.TreeSet<String> clusteres) {
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        f.setBackground(fondo(TARJETA, BORDE, 10));
+        f.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout l1 = new LinearLayout(this);
+        l1.setOrientation(LinearLayout.HORIZONTAL);
+        l1.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ind = texto(a.dx, 16, NARANJA, true);
+        ind.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        l1.addView(ind);
+        l1.addView(texto("  " + ClusterDx.frecuencia(a.hz) + "  ", 14, TEXTO, true));
+        Integer cm = COLOR_MODO.get(a.modo);
+        l1.addView(texto(a.modo, 13, cm == null ? GRIS : cm, true));
+        l1.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        SimpleDateFormat hhmm = new SimpleDateFormat("HH:mm", Locale.ROOT);
+        hhmm.setTimeZone(TimeZone.getTimeZone("UTC"));
+        l1.addView(texto(hhmm.format(new Date(a.ms)) + " UTC", 12, GRIS, false));
+        f.addView(l1);
+        LinearLayout l2 = new LinearLayout(this);
+        l2.setOrientation(LinearLayout.HORIZONTAL);
+        l2.setGravity(Gravity.CENTER_VERTICAL);
+        Bitmap bm = a.iso.isEmpty() ? null : Paises.bandera(this, a.iso);
+        if (bm != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(bm);
+            iv.setScaleType(ImageView.ScaleType.FIT_XY);
+            LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(dp(21), dp(14));
+            pb.rightMargin = dp(6);
+            l2.addView(iv, pb);
+        }
+        String pais = a.iso.isEmpty() && a.pais.isEmpty() ? "" : Paises.nombre(new String[]{a.iso.toUpperCase(Locale.ROOT), a.pais.isEmpty() ? a.iso.toUpperCase(Locale.ROOT) : a.pais});
+        StringBuilder s = new StringBuilder(pais);
+        if (!a.avisa.isEmpty()) s.append(s.length() > 0 ? " · " : "").append("avisa ").append(a.avisa);
+        String cl = clusteres == null ? a.fuente : String.join(" · ", clusteres);
+        s.append(s.length() > 0 ? " · " : "").append(cl);
+        TextView t2 = texto(s.toString(), 12, GRIS, false);
+        l2.addView(t2, new LinearLayout.LayoutParams(0, -2, 1));
+        f.addView(l2, separado(3));
+        if (!a.comentario.trim().isEmpty()) f.addView(texto(a.comentario.trim(), 12, Color.rgb(200, 212, 230), false), separado(2));
+        f.setOnClickListener(v -> irAAviso(a));
+        return f;
+    }
+
+    /** Lo que se pasa a la pestaña Contacto al tocar un aviso: indicativo, frecuencia y, de Bitácora 26, nombre, QTH y locator. */
+    private String[] preparado;
+
+    /**
+     * Como «Ir» del Cluster del PC: el contacto se prepara con su indicativo, frecuencia, banda y modo, y sus datos se buscan
+     * como al escribirlo (los propios, la lista BANDA CIUDADANA en CB y QRZ.com fuera de CB). Sin CAT, la emisora no se mueve.
+     */
+    private void irAAviso(ClusterDx.Aviso a) {
+        boolean cb = "CB".equals(a.banda);
+        tipoSel = cb ? "CB" : "HF";
+        if (!cb && java.util.Arrays.asList(BANDAS_HF).contains(a.banda)) bandaSel = a.banda;
+        String modo = a.modo == null ? "" : a.modo.toUpperCase(Locale.ROOT);
+        if (cb ? java.util.Arrays.asList(MODOS_CB).contains(modo) : java.util.Arrays.asList(MODOS_HF).contains(modo)) modoSel = modo;
+        prefs.edit().putString("tipo", tipoSel).putString("banda", bandaSel).putString("modo", modoSel).apply();
+        String frec = a.hz > 0 ? Frecuencia.adif(Frecuencia.texto(a.hz / 1_000_000.0)) : "";
+        preparado = new String[]{a.dx, frec, a.nombre, a.qth, a.grid};
+        if (onAir) enviarOnAir();
+        mostrar("CONTACTO");
+    }
+
+    // ------------------------------------------------------------------ EN EL AIRE: Propagación (como Utilidades → Propagación del PC)
+
+    private Propaga.Mqtt mqtt;
+    private final List<Propaga.Senal> senales = java.util.Collections.synchronizedList(new ArrayList<>());
+    private final java.util.Set<String> vistasPsk = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
+    private volatile int recibidasPsk = 0;
+    private volatile String estadoPsk = "";
+    private String bandaProp = null;
+    private LinearLayout tablaProp;
+    private MapaMundo mapaProp;
+    private TextView lPsk, lClu, lPrev;
+    private Thread hiloPrevision;
+
+    /** {número DXCC, entidad} del país del operador (por su indicativo), o null. */
+    private Object[] miPais() {
+        String op = operador();
+        String[] p = op.isEmpty() ? null : Paises.de(this, op, "20m");
+        if (p == null) return null;
+        try { return new Object[]{Propaga.numeroDxcc(getAssets().open("dxcc_adif.txt"), p[1]), p[1]}; } catch (Exception e) { return null; }
+    }
+
+    private void arrancarPsk() {
+        if (mqtt != null) return;
+        Object[] mp = miPais();
+        if (mp == null || (Integer) mp[0] == 0) { estadoPsk = "pon tu indicativo en Más → Mi indicativo"; return; }
+        int pais = (Integer) mp[0];
+        String id = "Bitacora26-" + operador().replaceAll("[^A-Z0-9]", "") + "-" + Integer.toHexString(new java.util.Random().nextInt(0x10000));
+        List<String> temas = java.util.Arrays.asList("pskr/filter/v2/+/+/+/+/+/+/" + pais + "/+", "pskr/filter/v2/+/+/+/+/+/+/+/" + pais);
+        mqtt = new Propaga.Mqtt("mqtt.pskreporter.info", 1883, 1884, id, temas, (tema, json) -> {
+            String sq = Propaga.campo(json, "sq");
+            if (!sq.isEmpty() && !vistasPsk.add(sq)) return;   // repetida (si encaja en los dos temas)
+            if (vistasPsk.size() > 100_000) synchronized (vistasPsk) { java.util.Iterator<String> it = vistasPsk.iterator(); for (int i = 0; i < 30_000 && it.hasNext(); i++) { it.next(); it.remove(); } }
+            Propaga.Senal s = Propaga.senalDe(tema, json, pais);
+            if (s == null) return;
+            synchronized (senales) {
+                senales.add(s);
+                recibidasPsk++;
+                if (senales.size() > 80_000) senales.subList(0, 20_000).clear();
+            }
+        }, txt -> estadoPsk = txt);
+        mqtt.start();
+    }
+
+    private void pararPsk() {
+        if (mqtt != null) { mqtt.parar(); mqtt = null; }
+    }
+
+    private void pantallaPropagacion() {
+        Object[] mp = miPais();
+        String nomPais = mp == null ? "mi país" : Propaga.nombrePais((String) mp[1]);
+        lPsk = texto("○ PSK Reporter", 12, GRIS, true);
+        lClu = texto(" ", 12, GRIS, true);
+        contenido.addView(lPsk, separado(12));
+        contenido.addView(lClu, separado(2));
+
+        contenido.addView(rotulo("SEÑALES"));
+        contenido.addView(fichasN(new String[]{"Salen de " + nomPais, "Se oyen aquí"}, prefs.getInt("prVer", 0), 2, i -> { prefs.edit().putInt("prVer", i).apply(); mostrar("AIRE"); }));
+        contenido.addView(rotulo("TIEMPO"));
+        contenido.addView(fichasN(new String[]{"5 min", "15 min", "30 min", "1 hora"}, prefs.getInt("prTiempo", 1), 4, i -> { prefs.edit().putInt("prTiempo", i).apply(); mostrar("AIRE"); }));
+        contenido.addView(rotulo("MODO"));
+        contenido.addView(fichasN(new String[]{"Todos", "FT8", "FT4", "CW", "WSPR"}, prefs.getInt("prModo", 0), 5, i -> { prefs.edit().putInt("prModo", i).apply(); mostrar("AIRE"); }));
+        Button muf = ficha("Mapa MUF (KC2G) ↗", false);
+        muf.setOnClickListener(v -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://prop.kc2g.com/"))); } catch (Exception ignored) { } });
+        contenido.addView(muf, separado(10));
+
+        mapaProp = new MapaMundo(this);
+        LinearLayout.LayoutParams pmp = new LinearLayout.LayoutParams(-1, dp(190));
+        pmp.topMargin = dp(12);
+        contenido.addView(mapaProp, pmp);
+        lPrev = texto(" ", 12, GRIS, false);
+        lPrev.setPadding(0, dp(6), 0, 0);
+        contenido.addView(lPrev);
+
+        tablaProp = new LinearLayout(this);
+        tablaProp.setOrientation(LinearLayout.VERTICAL);
+        contenido.addView(tablaProp, separado(10));
+        TextView ayuda = texto("Toca una banda para verla sola en el mapa. El número es cuántas señales hay.\n"
+                + "Fonía: los anuncios en SSB del clúster y un cálculo con la fuerza de las señales de FT8 (si llegan fuertes, la voz también pasa). Es orientativo.", 11, GRIS, false);
+        ayuda.setPadding(0, dp(8), 0, 0);
+        contenido.addView(ayuda);
+        TextView creditos = texto("Datos de PSK Reporter, de Philip Gladstone · previsión de N0NBH (hamqsl.com) · anuncios de los clústeres · mapa MUF de KC2G en su web.", 11, GRIS, false);
+        creditos.setPadding(0, dp(6), 0, 0);
+        contenido.addView(creditos);
+        pintarPropagacion();
+    }
+
+    /** Botones para elegir uno, con el número que quieras por fila. */
+    private LinearLayout fichasN(String[] opciones, int elegido, int porFila, java.util.function.IntConsumer alElegir) {
+        LinearLayout todo = new LinearLayout(this);
+        todo.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout fila = null;
+        for (int i = 0; i < opciones.length; i++) {
+            if (i % porFila == 0) {
+                fila = new LinearLayout(this);
+                fila.setOrientation(LinearLayout.HORIZONTAL);
+                fila.setBaselineAligned(false);
+                todo.addView(fila, separado(i == 0 ? 0 : 6));
+            }
+            Button b = ficha(opciones[i], i == elegido);
+            b.setTextSize(13);
+            b.setPadding(dp(2), 0, dp(2), 0);
+            b.setMinWidth(0);
+            int k = i;
+            b.setOnClickListener(v -> alElegir.accept(k));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+            p.rightMargin = dp(6);
+            fila.addView(b, p);
+        }
+        return todo;
+    }
+
+    private final Propaga.Ayuda ayudaProp = new Propaga.Ayuda() {
+        @Override public double[] grid(String locator) { return Geo.grid(locator); }
+        @Override public int km(double[] a, double[] b) { return Geo.km(a, b); }
+        @Override public String pais(String indicativo, String banda) { String[] p = Paises.de(MainActivity.this, indicativo, banda); return p == null ? null : p[1]; }
+    };
+
+    private static int colorEstado(String txt) {
+        if (txt.contains("Muy abierta") || txt.startsWith("Posible") || txt.startsWith("Buena") || txt.startsWith("Esporádica")) return Color.rgb(95, 211, 138);
+        if (txt.contains("Abierta") || txt.startsWith("Regular")) return Color.rgb(255, 213, 79);
+        if (txt.contains("Floja") || txt.startsWith("Difícil") || txt.startsWith("Mala")) return Color.rgb(255, 138, 101);
+        if (txt.startsWith("Solo digitales")) return Color.rgb(127, 176, 255);
+        return Color.rgb(122, 134, 152);
+    }
+
+    /** Cada 3 segundos, como el PC: la tabla por banda y el mapa. */
+    private void pintarPropagacion() {
+        if (tablaProp == null) return;
+        long ahora = System.currentTimeMillis();
+        int[] mins = {5, 15, 30, 60};
+        String[] modos = {"TODOS", "FT8", "FT4", "CW", "WSPR"};
+        int minutos = mins[Math.max(0, Math.min(3, prefs.getInt("prTiempo", 1)))];
+        String modo = modos[Math.max(0, Math.min(4, prefs.getInt("prModo", 0)))];
+        boolean salen = prefs.getInt("prVer", 0) == 0;
+        double[] casa = miPosicion();
+        Object[] mp = miPais();
+        String miCont = mp == null ? "" : continente((String) mp[1]);
+
+        // Anuncios de los clústeres (los que ya llegan a «En el aire»), oídos desde mi continente
+        Map<String, Integer> ssb = new HashMap<>(), cw = new HashMap<>();
+        List<ClusterDx.Aviso> avisos;
+        synchronized (avisosInternet) { avisos = new ArrayList<>(avisosInternet); }
+        int recientes = 0;
+        for (ClusterDx.Aviso a : avisos) {
+            if (a.ms < ahora - 30 * 60_000L) continue;
+            recientes++;
+            if (a.ms < ahora - minutos * 60_000L || a.banda == null) continue;
+            String[] pa = Paises.de(this, a.avisa, a.banda);
+            if (!miCont.isEmpty() && (pa == null || !miCont.equals(continente(pa[1])))) continue;
+            String md = a.modo == null ? "" : a.modo.toUpperCase(Locale.ROOT);
+            if (md.equals("SSB") || md.equals("LSB") || md.equals("USB")) ssb.put(a.banda, ssb.containsKey(a.banda) ? ssb.get(a.banda) + 1 : 1);
+            else if (md.equals("CW") && (modo.equals("TODOS") || modo.equals("CW"))) cw.put(a.banda, cw.containsKey(a.banda) ? cw.get(a.banda) + 1 : 1);
+        }
+        if (lClu != null) {
+            lClu.setText(recientes == 0 ? "○ Clúster: esperando anuncios (URE y DXFun)" : "● Clúster: " + recientes + " anuncios en los últimos 30 min");
+            lClu.setTextColor(recientes == 0 ? GRIS : Color.rgb(95, 211, 138));
+        }
+        if (lPsk != null) {
+            boolean ok = mqtt != null && mqtt.conectado;
+            lPsk.setText((ok ? "● PSK Reporter: conectado · " + recibidasPsk + " señales recibidas" : "○ PSK Reporter: " + (estadoPsk.isEmpty() ? "conectando…" : estadoPsk)));
+            lPsk.setTextColor(ok ? Color.rgb(95, 211, 138) : Color.rgb(255, 138, 101));
+        }
+        List<Propaga.Senal> copia;
+        synchronized (senales) { copia = new ArrayList<>(senales); }
+        List<Propaga.Fila> filas = Propaga.calcular(copia, ahora, minutos, salen, modo, casa, ssb, cw, Propaga.previsionCache, ayudaProp);
+
+        tablaProp.removeAllViews();
+        LinearLayout cab = new LinearLayout(this);
+        cab.setOrientation(LinearLayout.HORIZONTAL);
+        String[] titulos = {"Banda", "Digital", "CW", "Fonía (SSB)", "Previsión"};
+        float[] pesos = {0.8f, 1.2f, 1.2f, 1.2f, 1.1f};
+        for (int i = 0; i < titulos.length; i++) cab.addView(texto(titulos[i], 11, GRIS, true), new LinearLayout.LayoutParams(0, -2, pesos[i]));
+        tablaProp.addView(cab);
+        for (Propaga.Fila f : filas) {
+            LinearLayout fila = new LinearLayout(this);
+            fila.setOrientation(LinearLayout.VERTICAL);
+            boolean el = f.banda.equals(bandaProp);
+            fila.setBackground(fondo(el ? Color.rgb(58, 47, 18) : TARJETA, el ? NARANJA : BORDE, 8));
+            fila.setPadding(dp(8), dp(6), dp(8), dp(6));
+            LinearLayout l1 = new LinearLayout(this);
+            l1.setOrientation(LinearLayout.HORIZONTAL);
+            int k = java.util.Arrays.asList(Propaga.BANDAS).indexOf(f.banda);
+            l1.addView(texto(f.banda, 13, k >= 0 ? Propaga.COLORES[k] : TEXTO, true), new LinearLayout.LayoutParams(0, -2, pesos[0]));
+            String dig = f.estadoDigital + (f.digital > 0 ? " " + f.digital : ""), cwt = f.estadoCw + (f.cw > 0 ? " " + f.cw : "");
+            for (String[] c : new String[][]{{dig, "1"}, {cwt, "2"}, {f.fonia, "3"}, {f.prevision, "4"}}) {
+                TextView tv = texto(c[0], 12, colorEstado(c[0]), false);
+                l1.addView(tv, new LinearLayout.LayoutParams(0, -2, pesos[Integer.parseInt(c[1])]));
+            }
+            fila.addView(l1);
+            String extra = (f.notaFonia.isEmpty() ? "" : "Fonía: " + f.notaFonia) + (f.masLejos.equals("—") ? "" : (f.notaFonia.isEmpty() ? "" : " · ") + "Más lejos: " + f.masLejos);
+            if (!extra.isEmpty()) fila.addView(texto(extra, 11, GRIS, false), separado(2));
+            String b = f.banda;
+            fila.setOnClickListener(v -> { bandaProp = b.equals(bandaProp) ? null : b; pintarPropagacion(); });
+            tablaProp.addView(fila, separado(4));
+        }
+
+        // Mapa: líneas de las señales del tiempo elegido
+        List<double[]> lineas = new ArrayList<>();
+        List<Integer> colores = new ArrayList<>();
+        for (int i = copia.size() - 1; i >= 0 && lineas.size() < 1500; i--) {
+            Propaga.Senal s = copia.get(i);
+            if (s.ms < ahora - minutos * 60_000L) break;
+            if (!(salen ? s.salen : s.oyen)) continue;
+            if (!modo.equals("TODOS") && !modo.equals(s.modo)) continue;
+            if (bandaProp != null && !bandaProp.equals(s.banda)) continue;
+            double[] a = Geo.grid(s.txLoc), b = Geo.grid(s.rxLoc);
+            if (a == null || b == null) continue;
+            int k = java.util.Arrays.asList(Propaga.BANDAS).indexOf(s.banda);
+            lineas.add(new double[]{a[0], a[1], b[0], b[1]});
+            colores.add(k >= 0 ? Propaga.COLORES[k] : Color.LTGRAY);
+        }
+        if (mapaProp != null) mapaProp.poner(casa, lineas, colores, bandaProp);
+        if (lPrev != null) {
+            if (casa == null) lPrev.setText("Pon tu locator en Más → Mi locator para ver las distancias y tu sitio en el mapa.");
+            else {
+                String r = Propaga.previsionResumen;
+                lPrev.setText(r.isEmpty() ? "Previsión de N0NBH: cargando…" : "Previsión de N0NBH (" + (Propaga.esDeDia(casa) ? "de día" : "de noche") + "): " + r);
+            }
+        }
+        if ((hiloPrevision == null || !hiloPrevision.isAlive()) && (Propaga.previsionCache == null || ahora - Propaga.previsionMs > 60 * 60_000L)) {
+            boolean dia = Propaga.esDeDia(casa);
+            hiloPrevision = new Thread(() -> Propaga.leerPrevision(dia, VERSION), "PrevisionN0NBH");
+            hiloPrevision.setDaemon(true);
+            hiloPrevision.start();
+        }
     }
 
     private void pantallaRadioclub() {

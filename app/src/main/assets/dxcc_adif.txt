@@ -1,0 +1,341 @@
+# Entidad DXCC -> numero ADIF (entityCode). Datos de k0swe/dxcc-json (Apache 2.0)
+Canada|1
+Afghanistan|3
+Agaléga and Saint Brandon|4
+Åland Islands|5
+Alaska|6
+Albania|7
+American Samoa|9
+Amsterdam and Saint-Paul Islands|10
+Andaman and Nicobar Islands|11
+Anguilla|12
+Antarctica|13
+Armenia|14
+Asiatic Russia|15
+New Zealand Subantarctic Islands|16
+Isla de Aves|17
+Azerbaijan|18
+Baker and Howland Islands|20
+Balearic Islands|21
+Palau|22
+Bouvet Island|24
+Belarus|27
+Canary Islands|29
+Phoenix Islands|31
+Ceuta and Melilla|32
+Chagos Islands|33
+Chatham Islands|34
+Christmas Island|35
+Clipperton Island|36
+Cocos Island|37
+Cocos (Keeling) Islands|38
+Crete|40
+Crozet Islands|41
+Desecheo Island|43
+Dodecanese|45
+East Malaysia|46
+Easter Island|47
+Line Islands|48
+Equatorial Guinea|49
+Mexico|50
+Eritrea|51
+Estonia|52
+Ethiopia|53
+European Russia|54
+Fernando de Noronha|56
+Bahamas|60
+Franz Josef Land|61
+Barbados|62
+French Guiana|63
+Bermuda|64
+British Virgin Is.|65
+Belize|66
+Cayman Islands|69
+Cuba|70
+Galápagos Islands|71
+Dominican Republic|72
+El Salvador|74
+Georgia|75
+Guatemala|76
+Grenada|77
+Haiti|78
+Guadeloupe|79
+Honduras|80
+Jamaica|82
+Martinique|84
+Nicaragua|86
+Panama|88
+Turks and Caicos Islands|89
+Trinidad and Tobago|90
+Aruba|91
+Antigua and Barbuda|94
+Dominica|95
+Montserrat|96
+Saint Lucia|97
+Saint Vincent and the Grenadines|98
+Glorioso Islands|99
+Argentina|100
+Guam|103
+Bolivia|104
+Guantanamo Bay|105
+Guernsey|106
+Guinea|107
+Brazil|108
+Guinea-Bissau|109
+Hawaii|110
+Heard Island and McDonald Islands|111
+Chile|112
+Isle of Man|114
+Colombia|116
+International Telecommunication Union Headquarters|117
+Jan Mayen|118
+Ecuador|120
+Jersey|122
+Johnston Atoll|123
+Juan de Nova and Europa Islands|124
+Juan Fernández Islands|125
+Kaliningrad|126
+Guyana|129
+Kazakhstan|130
+Kerguelen Islands|131
+Paraguay|132
+Kermadec Islands|133
+Kyrgyzstan|135
+Peru|136
+South Korea|137
+Kure Atoll|138
+Suriname|140
+Falkland Islands|141
+Lakshadweep|142
+Laos|143
+Uruguay|144
+Latvia|145
+Lithuania|146
+Lord Howe Island|147
+Venezuela|148
+Azores|149
+Australia|150
+Macao|152
+Macquarie Island|153
+Nauru|157
+Vanuatu|158
+Maldives|159
+Tonga|160
+Malpelo Island|161
+New Caledonia|162
+Papua New Guinea|163
+Mauritius|165
+Mariana Islands|166
+Märket Island|167
+Marshall Islands|168
+Mayotte|169
+New Zealand|170
+Mellish Reef|171
+Pitcairn Islands|172
+Micronesia|173
+Midway Atoll|174
+French Polynesia|175
+Fiji|176
+Minami-Tori-shima|177
+Moldova|179
+Mount Athos|180
+Mozambique|181
+Navassa Island|182
+Solomon Islands|185
+Niger|187
+Niue|188
+Norfolk Island|189
+Samoa|190
+North Cook Islands|191
+Ogasawara Islands|192
+Annobón|195
+Palmyra and Jarvis Islands|197
+Peter I Island|199
+Prince Edward and Marion Islands|201
+Puerto Rico|202
+Andorra|203
+Revillagigedo Islands|204
+Ascension Island|205
+Austria|206
+Rodrigues Island|207
+Belgium|209
+Sable Island|211
+Bulgaria|212
+Saint Martin|213
+Corsica|214
+Cyprus|215
+San Andrés and Providencia|216
+Desventuradas Islands|217
+Sao Tome and Principe|219
+Denmark|221
+Faroe Islands|222
+England|223
+Finland|224
+Sardinia|225
+France|227
+Germany|230
+Somalia|232
+Gibraltar|233
+South Cook Islands|234
+South Georgia Island|235
+Greece|236
+Greenland|237
+South Orkney Islands|238
+Hungary|239
+South Sandwich Islands|240
+South Shetland Islands|241
+Iceland|242
+Ireland|245
+Sovereign Military Order of Malta|246
+Spratly Islands|247
+Italy|248
+Saint Kitts and Nevis|249
+St. Helena|250
+Liechtenstein|251
+St. Paul Island|252
+Saint Peter and Saint Paul Archipelago|253
+Luxembourg|254
+Madeira|256
+Malta|257
+Svalbard|259
+Monaco|260
+Tajikistan|262
+Netherlands|263
+Northern Ireland|265
+Norway|266
+Poland|269
+Tokelau|270
+Portugal|272
+Trindade and Martin Vaz|273
+Tristan da Cunha and Gough Islands|274
+Romania|275
+Tromelin Island|276
+Saint Pierre and Miquelon|277
+San Marino|278
+Scotland|279
+Turkmenistan|280
+Spain|281
+Tuvalu|282
+Sovereign Base Areas of Akrotiri and Dhekelia|283
+Sweden|284
+US Virgin Islands|285
+Uganda|286
+Switzerland|287
+Ukraine|288
+United Nations Headquarters|289
+United States of America|291
+Uzbekistan|292
+Viet Nam|293
+Wales|294
+Vatican|295
+Serbia|296
+Wake Island|297
+Wallis and Futuna Islands|298
+West Malaysia|299
+Gilbert Islands|301
+Western Sahara|302
+Willis Island|303
+Bahrain|304
+Bangladesh|305
+Bhutan|306
+Costa Rica|308
+Myanmar|309
+Cambodia|312
+Sri Lanka|315
+China|318
+Hong Kong|321
+India|324
+Indonesia|327
+Iran|330
+Iraq|333
+Israel|336
+Japan|339
+Jordan|342
+Democratic People's Republic of Korea|344
+Brunei Darussalam|345
+Kuwait|348
+Lebanon|354
+Mongolia|363
+Nepal|369
+Oman|370
+Pakistan|372
+Philippines|375
+Qatar|376
+Saudi Arabia|378
+Seychelles|379
+Singapore|381
+Djibouti|382
+Syria|384
+Taiwan|386
+Thailand|387
+Turkey|390
+United Arab Emirates|391
+Algeria|400
+Angola|401
+Botswana|402
+Burundi|404
+Cameroon|406
+Central African Republic|408
+Cape Verde|409
+Chad|410
+Comoros|411
+Republic of the Congo|412
+Democratic Republic of the Congo|414
+Benin|416
+Gabon|420
+The Gambia|422
+Ghana|424
+Côte d'Ivoire|428
+Kenya|430
+Lesotho|432
+Liberia|434
+Libya|436
+Madagascar|438
+Malawi|440
+Mali|442
+Mauritania|444
+Morocco|446
+Nigeria|450
+Zimbabwe|452
+Réunion|453
+Rwanda|454
+Senegal|456
+Sierra Leone|458
+Rotuma Island|460
+South Africa|462
+Namibia|464
+Sudan|466
+Eswatini|468
+Tanzania|470
+Tunisia|474
+Egypt|478
+Burkina Faso|480
+Zambia|482
+Togo|483
+Conway Reef|489
+Banaba|490
+Yemen|492
+Croatia|497
+Slovenia|499
+Bosnia-Herzegovina|501
+North Macedonia|502
+Czech Republic|503
+Slovakia|504
+Pratas Island|505
+Scarborough Shoal|506
+Temotu Province|507
+Austral Islands|508
+Marquesas Islands|509
+Palestine|510
+Timor-Leste|511
+Chesterfield Islands|512
+Ducie Island|513
+Montenegro|514
+Swains Island|515
+Saint Barthélemy|516
+Curaçao|517
+Sint Maarten|518
+Saba and Sint Eustatius|519
+Bonaire|520
+South Sudan|521
+Kosovo|522
