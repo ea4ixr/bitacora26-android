@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.30";
+    static final String VERSION = "0.31";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -563,6 +563,7 @@ public class MainActivity extends Activity {
         pv.leftMargin = dp(8);
         filaInd.addView(voz, pv);
         contenido.addView(filaInd);
+        if (cb) contenido.addView(cajaSugerenciasCb(ind), separado(6));   // la lista BANDA CIUDADANA, para elegir bien escrito
         campoIndicativo = ind;
 
         // Tarjeta con la bandera, el país y lo que ya se sabe de él
@@ -745,8 +746,9 @@ public class MainActivity extends Activity {
         Button guardar = boton("Guardar contacto", NARANJA, OSCURO);
         guardar.setTextSize(18);
         guardar.setOnClickListener(v -> {
-            String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
-            if (!i.matches("[A-Z0-9/]{3,15}")) { ind.setError("Indicativo no válido"); return; }
+            String i = limpiarIndicativo(ind.getText().toString(), cb);
+            String malInd = errorIndicativo(i, cb);
+            if (malInd != null) { ind.setError(malInd); return; }
             if (operador().isEmpty()) { pedirIndicativo(false); return; }
             String ft = frec.getText().toString().trim();
             double fm = Frecuencia.mhz(ft);
@@ -1131,9 +1133,10 @@ public class MainActivity extends Activity {
 
     private void opcionesQso(Db.Qso q) {
         boolean cb = "CB".equals(q.banda);
-        String[] ops = cb ? new String[]{"Borrar contacto"} : new String[]{"Ver " + q.indicativo + " en QRZ.com", "Borrar contacto"};
+        String[] ops = cb ? new String[]{"Corregir contacto", "Borrar contacto"} : new String[]{"Corregir contacto", "Ver " + q.indicativo + " en QRZ.com", "Borrar contacto"};
         new AlertDialog.Builder(this).setTitle(q.indicativo + " · " + q.fecha + " " + q.hora + " UTC").setItems(ops, (dd, w) -> {
-            if (!cb && w == 0) { abrirQrz(q.indicativo); return; }
+            if (w == 0) { corregirQso(q); return; }
+            if (!cb && w == 1) { abrirQrz(q.indicativo); return; }
             new AlertDialog.Builder(this)
                     .setTitle("Borrar contacto")
                     .setMessage("¿Borrar el contacto con " + q.indicativo + " (" + q.fecha + " " + q.hora + " UTC)?"
@@ -1147,6 +1150,114 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancelar", null)
                     .show();
         }).show();
+    }
+
+    /** Indicativo como se guarda: en mayúsculas y sin espacios de sobra (en CB, los espacios de dentro se quedan: «LOBO BLANCO»). */
+    static String limpiarIndicativo(String t, boolean cb) {
+        String i = t == null ? "" : t.trim().toUpperCase(Locale.ROOT);
+        return cb ? i.replaceAll("\\s+", " ") : i;
+    }
+
+    /** null si el indicativo vale; si no, qué le pasa. En CB no hay reglas (como en el PC), solo que no esté vacío ni sea larguísimo. */
+    static String errorIndicativo(String i, boolean cb) {
+        if (cb) return i.isEmpty() ? "Escribe el indicativo" : i.length() > 30 ? "Indicativo demasiado largo" : null;
+        return i.matches("[A-Z0-9/]{3,15}") ? null : "Indicativo no válido";
+    }
+
+    /**
+     * Lista de la BANDA CIUDADANA debajo del indicativo: al escribir salen los de la lista que empiezan así, destacados,
+     * para elegirlos bien escritos (y que no se cuelen «LOBOBLANCO» y «LOBO BLANCO» como si fueran dos).
+     */
+    private LinearLayout cajaSugerenciasCb(EditText ind) {
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setVisibility(View.GONE);
+        Runnable pintar = () -> {
+            caja.removeAllViews();
+            String i = limpiarIndicativo(ind.getText().toString(), true);
+            List<String[]> l = i.length() < 2 ? new ArrayList<>() : db.sugerenciasCb(i, 5);
+            if (l.isEmpty() || (l.size() == 1 && l.get(0)[0].equalsIgnoreCase(i))) { caja.setVisibility(View.GONE); return; }
+            caja.addView(texto("DE LA LISTA BANDA CIUDADANA · TOCA PARA ELEGIRLO", 11, VERDE, true));
+            for (String[] e : l) {
+                LinearLayout f = new LinearLayout(this);
+                f.setOrientation(LinearLayout.HORIZONTAL);
+                f.setGravity(Gravity.CENTER_VERTICAL);
+                f.setBackground(fondo(Color.rgb(20, 40, 32), VERDE, 10));
+                f.setPadding(dp(12), dp(8), dp(10), dp(8));
+                LinearLayout t = new LinearLayout(this);
+                t.setOrientation(LinearLayout.VERTICAL);
+                t.addView(texto(e[0], 18, NARANJA, true));
+                String resto = e[1] + (e[2].isEmpty() ? "" : (e[1].isEmpty() ? "" : " · ") + e[2]);
+                if (!resto.isEmpty()) t.addView(texto(resto, 13, TEXTO, false));
+                f.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+                TextView marca = texto(" LISTA CB ", 11, OSCURO, true);
+                marca.setBackground(fondo(VERDE, 0, 6));
+                marca.setPadding(dp(6), dp(2), dp(6), dp(2));
+                f.addView(marca);
+                f.setOnClickListener(v -> { ind.setText(e[0]); ind.setSelection(ind.getText().length()); });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                p.topMargin = dp(6);
+                caja.addView(f, p);
+            }
+            caja.setVisibility(View.VISIBLE);
+        };
+        ind.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable s) { pintar.run(); }
+        });
+        return caja;
+    }
+
+    /** Corregir un contacto ya guardado: indicativo, nombre, QTH, locator, RST y comentario. La fecha, la hora, la banda y el modo no se cambian. */
+    private void corregirQso(Db.Qso q) {
+        boolean cb = "CB".equals(q.banda);
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(18), dp(4), dp(18), dp(4));
+        EditText ind = campo(cb ? "30AB123" : "EA1XYZ", false, 20), nom = campo("Nombre", false, 16), qth = campo("QTH (ciudad)", false, 16),
+                grid = campo("Locator", false, 16), rs = campo("RST enviado", true, 16), rr = campo("RST recibido", true, 16), com = campo("Comentario", false, 16);
+        ind.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        ind.setTextColor(NARANJA);
+        ind.setText(q.indicativo); nom.setText(q.nombre); qth.setText(q.qth); grid.setText(q.grid);
+        rs.setText(q.rstS); rr.setText(q.rstR); com.setText(q.comentario);
+        l.addView(texto(q.fecha + " " + q.hora + " UTC · " + q.banda + " · " + q.modo, 13, GRIS, false));
+        l.addView(rotulo("INDICATIVO"));
+        l.addView(ind);
+        if (cb) l.addView(cajaSugerenciasCb(ind), separado(4));
+        l.addView(rotulo("NOMBRE")); l.addView(nom);
+        l.addView(rotulo("QTH")); l.addView(qth);
+        l.addView(rotulo("LOCATOR")); l.addView(grid);
+        l.addView(rotulo("RST ENVIADO")); l.addView(rs);
+        l.addView(rotulo("RST RECIBIDO")); l.addView(rr);
+        l.addView(rotulo("COMENTARIO")); l.addView(com);
+        boolean delClub = q.actividadNumeral > 0 && RadioclubMovil.LISTO.equals(radioclub.estado())
+                && radioclub.esActividadDelClub(db.uuidActividad(q.actividadNumeral));
+        if (delClub) l.addView(texto("Este contacto también está en el LOG Radioclub: allí se corrige desde el PC.", 12, NARANJA, false), separado(10));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(l);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle("Corregir contacto").setView(sv)
+                .setPositiveButton("Guardar", null).setNegativeButton("Cancelar", null).create();
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String i = limpiarIndicativo(ind.getText().toString(), cb);
+            String mal = errorIndicativo(i, cb);
+            if (mal != null) { ind.setError(mal); return; }
+            Db.Qso n = q;
+            n.indicativo = i;
+            n.nombre = nom.getText().toString().trim().toUpperCase(Locale.ROOT);
+            n.qth = qth.getText().toString().trim().toUpperCase(Locale.ROOT);
+            n.grid = grid.getText().toString().trim().toUpperCase(Locale.ROOT);
+            n.rstS = rs.getText().toString().trim();
+            n.rstR = rr.getText().toString().trim();
+            n.comentario = com.getText().toString().trim().toUpperCase(Locale.ROOT);
+            db.corregir(n);
+            if (n.uuid != null) nube.encolarCorreccion(n, operador());   // al PC (y a los emparejados) al sincronizar
+            d.dismiss();
+            Toast.makeText(this, "Corregido: " + i + (nube.conectada() ? ". Se cambiará también en tu PC." : ""), Toast.LENGTH_SHORT).show();
+            sincronizar(false);
+            mostrar("LOG");
+        }));
+        d.show();
     }
 
     private void menuLog() {

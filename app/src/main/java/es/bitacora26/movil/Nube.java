@@ -290,7 +290,13 @@ final class Nube {
     void encolarQso(Db.Qso q, String uuid, String op) { encolarQso(q, uuid, op, ""); }
 
     /** subm: servicios a los que ya lo ha subido este móvil (el PC solo tiene que subirlo a LoTW). Va siempre a la cola del PC. */
-    void encolarQso(Db.Qso q, String uuid, String op, String subm) {
+    void encolarQso(Db.Qso q, String uuid, String op, String subm) { encolarQso(q, uuid, op, subm, false); }
+
+    /** Manda al PC un contacto corregido en el móvil: el PC solo cambia lo que aquí se deja corregir (indicativo,
+     *  nombre, QTH, locator, RST y comentario); los puntos, frecuencias y confirmaciones de allí no se tocan. */
+    void encolarCorreccion(Db.Qso q, String op) { encolarQso(q, q.uuid, op, "", true); }
+
+    private void encolarQso(Db.Qso q, String uuid, String op, String subm, boolean correccion) {
         try {
             String datos = null;
             if (q != null) {
@@ -301,6 +307,7 @@ final class Nube {
                 m.put("act", nz(db.uuidActividad(q.actividadNumeral))); m.put("sub", "0");
                 if (q.comentario != null && !q.comentario.isEmpty()) m.put("com", q.comentario);
                 if (subm != null && !subm.isEmpty()) m.put("subm", subm);
+                if (correccion) m.put("corr", "1");
                 datos = codificar(m);
             }
             db.encolar(linea("QSO", uuid, datos, op));

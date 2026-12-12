@@ -103,6 +103,20 @@ final class Db extends SQLiteOpenHelper {
 
     void borrar(long id) { getWritableDatabase().delete("qsos", "id = ?", new String[]{String.valueOf(id)}); }
 
+    /** Guarda lo corregido de un contacto (indicativo, nombre, QTH, locator, RST y comentario). Lo demás no se toca. */
+    void corregir(Qso q) {
+        ContentValues v = new ContentValues();
+        v.put("indicativo", q.indicativo);
+        v.put("nombre", q.nombre);
+        v.put("qth", q.qth);
+        v.put("grid", q.grid);
+        v.put("rst_s", q.rstS);
+        v.put("rst_r", q.rstR);
+        v.put("comentario", q.comentario);
+        v.put("f", System.currentTimeMillis());
+        getWritableDatabase().update("qsos", v, "id = ?", new String[]{String.valueOf(q.id)});
+    }
+
     private static final String CAMPOS = "id, uuid, indicativo, fecha, hora, banda, modo, rst_s, rst_r, nombre, qth, grid, "
             + "comentario, actividad_numeral, actividad, operador, COALESCE(qsl,0), COALESCE(conf,''), COALESCE(freq,'')";
     // Los más recientes primero: por fecha y hora (UTC), para que lo que llega del PC salga en su sitio
@@ -245,6 +259,19 @@ final class Db extends SQLiteOpenHelper {
         String t = "%" + (texto == null ? "" : texto.trim().toUpperCase(java.util.Locale.ROOT)) + "%";
         try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(indicativo,''), COALESCE(nombre,''), COALESCE(qth,'') FROM lista_cb "
                 + "WHERE UPPER(indicativo) LIKE ? OR UPPER(nombre) LIKE ? OR UPPER(qth) LIKE ? ORDER BY indicativo LIMIT " + limite, new String[]{t, t, t})) {
+            while (c.moveToNext()) r.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
+        }
+        return r;
+    }
+
+    /** Indicativos de la lista BANDA CIUDADANA que empiezan por lo escrito (para sugerirlos al apuntar en CB): {indicativo, nombre, QTH}. */
+    List<String[]> sugerenciasCb(String pref, int limite) {
+        List<String[]> r = new ArrayList<>();
+        String p = pref == null ? "" : pref.trim().toUpperCase(java.util.Locale.ROOT);
+        if (p.isEmpty()) return r;
+        String like = p.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(indicativo,''), COALESCE(nombre,''), COALESCE(qth,'') FROM lista_cb "
+                + "WHERE UPPER(indicativo) LIKE ? ESCAPE '!' ORDER BY LENGTH(indicativo), indicativo LIMIT " + limite, new String[]{like})) {
             while (c.moveToNext()) r.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
         }
         return r;
@@ -487,6 +514,19 @@ final class Db extends SQLiteOpenHelper {
         if (fLocal >= 0 && !confLlega.isEmpty())   // con quién está confirmado: solo si aquí aún no se sabe
             db.execSQL("UPDATE qsos SET conf = ? WHERE uuid = ? AND COALESCE(conf,'') = ''", new Object[]{confLlega, uuid});
         if (fLocal > f) return qslLlega != 0 || !confLlega.isEmpty();   // aquí hay algo más nuevo
+        if (fLocal >= 0 && "1".equals(x.get("corr"))) {   // corregido en otro móvil: solo lo que se deja corregir
+            ContentValues c = new ContentValues();
+            c.put("indicativo", x.getOrDefault("ind", "").toUpperCase());
+            c.put("nombre", x.getOrDefault("nom", ""));
+            c.put("qth", x.getOrDefault("qth", ""));
+            c.put("grid", x.getOrDefault("grid", ""));
+            c.put("rst_s", x.getOrDefault("rsts", ""));
+            c.put("rst_r", x.getOrDefault("rstr", ""));
+            c.put("comentario", x.getOrDefault("com", ""));
+            c.put("f", f);
+            db.update("qsos", c, "uuid = ?", new String[]{uuid});
+            return true;
+        }
         ContentValues v = new ContentValues();
         v.put("indicativo", x.getOrDefault("ind", "").toUpperCase());
         v.put("fecha", x.getOrDefault("fecha", ""));
