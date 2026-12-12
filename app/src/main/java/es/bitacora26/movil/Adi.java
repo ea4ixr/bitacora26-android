@@ -22,6 +22,7 @@ final class Adi {
             campo(sb, "BAND", q.banda);
             campo(sb, "FREQ", Frecuencia.adif(q.freq));
             if ("FT4".equalsIgnoreCase(q.modo)) { campo(sb, "MODE", "MFSK"); campo(sb, "SUBMODE", "FT4"); }
+            else if ("LSB".equalsIgnoreCase(q.modo) || "USB".equalsIgnoreCase(q.modo)) { campo(sb, "MODE", "SSB"); campo(sb, "SUBMODE", q.modo.toUpperCase(java.util.Locale.ROOT)); }   // ADIF estándar, como el PC (2.08)
             else if ("DMR".equalsIgnoreCase(q.modo) || "DSTAR".equalsIgnoreCase(q.modo)) { campo(sb, "MODE", "DIGITALVOICE"); campo(sb, "SUBMODE", q.modo.toUpperCase(java.util.Locale.ROOT)); }   // como el PC
             else campo(sb, "MODE", q.modo);
             campo(sb, "RST_SENT", q.rstS);
