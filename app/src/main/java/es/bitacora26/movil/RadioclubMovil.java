@@ -142,13 +142,14 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             } finally { db.endTransaction(); }
             apuntar("Invitación: tipo " + m.get("tipo") + ", servidor «" + m.get("h") + "», puerto " + m.get("p") + ", propio " + esServidorPropio(m.get("h"))
                     + ", del radioclub " + r.optBoolean("por_radioclub") + ", campos " + m.keySet());
-            if (!"FTP".equals(m.get("tipo")) || !esServidorPropio(m.get("h"))) {
-                ponerConf(db, "modo", "FTP".equals(m.get("tipo")) ? "FTP" : "CARPETA");
+            if (!"FTP".equals(m.get("tipo"))) {   // carpeta de Google Drive: el móvil no puede leerla
+                ponerConf(db, "modo", "CARPETA");
                 guardarEstado(OTRO);
                 return "";
             }
             guardarEstado(LISTO);
-            return traer(pub, carpeta(m.containsKey("d") ? m.get("d") : ""));
+            if (esServidorPropio(m.get("h"))) return traer(pub, carpeta(m.containsKey("d") ? m.get("d") : ""));
+            return traerFtp(m);
         } catch (Throwable e) {
             apuntar("ERROR: " + e);
             for (StackTraceElement el : e.getStackTrace()) if (el.getClassName().startsWith("es.bitacora26")) apuntar("   en " + el);
@@ -241,6 +242,83 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         }
         ponerConf(getWritableDatabase(), "ultima", String.valueOf(System.currentTimeMillis()));
         return nuevas == 0 ? "Al día." : nuevas + " cambios nuevos.";
+    }
+
+    /** Por el FTP del radioclub, con los datos de la invitación (como un PC socio). Solo lee. */
+    private String traerFtp(SortedMap<String, String> m) throws Exception {
+        String host = v(m, "h"), carpeta = carpeta(v(m, "d"));
+        int puerto = 21;
+        try { puerto = Integer.parseInt(v(m, "p").trim()); } catch (Exception ignored) { }
+        boolean seguro = "1".equals(v(m, "s"));
+        apuntar("FTP: servidor «" + host + "», puerto " + puerto + ", seguro " + seguro + ", carpeta «" + carpeta + "»");
+        fase = "Conectando con el FTP del radioclub…";
+        long t0 = System.currentTimeMillis();
+        FtpMovil.Huellas huellas = new FtpMovil.Huellas() {
+            @Override public String leer(String h) { return conf("ftpHuella_" + h.toLowerCase(java.util.Locale.ROOT)); }
+            @Override public void guardar(String h, String huella) { ponerConf(getWritableDatabase(), "ftpHuella_" + h.toLowerCase(java.util.Locale.ROOT), huella); }
+        };
+        int nuevas = 0;
+        try (FtpMovil f = new FtpMovil(host, puerto, seguro, huellas)) {
+            f.entrar(v(m, "u"), v(m, "c"));
+            apuntar("FTP: dentro en " + (System.currentTimeMillis() - t0) + " ms");
+            f.irACarpeta(carpeta);
+            java.util.Map<String, Long> arch = f.archivos();
+            apuntar("FTP: " + arch.size() + " archivos en la carpeta");
+            List<String> nombres = new ArrayList<>();
+            long total = 0;
+            for (java.util.Map.Entry<String, Long> e : arch.entrySet()) {
+                String n = e.getKey();
+                if (LineasRc.huellaDeArchivo(n) == null) continue;
+                long tam = e.getValue(), pos = posLeida(n);
+                apuntar("  " + n + ": " + tam + " bytes, leído hasta " + pos);
+                if (tam >= 0 && tam <= pos) continue;
+                nombres.add(n);
+                if (tam > pos) total += tam - pos;
+            }
+            porBajar = total; archivos = nombres.size();
+            apuntar("Hay que bajar " + total + " bytes de " + nombres.size() + " archivos");
+            for (String n : nombres) {
+                archivoN++;
+                fase = "Bajando los datos del radioclub";
+                long t1 = System.currentTimeMillis();
+                Procesador pr = new Procesador(n, posLeida(n));
+                f.bajar(n, pr.pos, pr::trozo);
+                pr.vaciar();
+                apuntar("  " + n + ": " + pr.recibido + " bytes y " + pr.aplicadas + " cambios en " + (System.currentTimeMillis() - t1) + " ms");
+                nuevas += pr.aplicadas;
+            }
+        }
+        return nuevas == 0 ? "Al día." : nuevas + " cambios nuevos.";
+    }
+
+    /** Va juntando lo que llega de un archivo y aplica las líneas enteras de 1 MB en 1 MB (lo que queda a medias, la próxima vez). */
+    private final class Procesador {
+        final String nombre;
+        long pos, recibido = 0;
+        int aplicadas = 0;
+        final ByteArrayOutputStream resto = new ByteArrayOutputStream();
+
+        Procesador(String nombre, long pos) { this.nombre = nombre; this.pos = pos; }
+
+        void trozo(byte[] b, int n) {
+            resto.write(b, 0, n);
+            recibido += n;
+            bajado += n;
+            if (resto.size() >= 1024 * 1024) vaciar();
+        }
+
+        void vaciar() {
+            byte[] todo = resto.toByteArray();
+            int ultimo = -1;
+            for (int i = todo.length - 1; i >= 0; i--) if (todo[i] == '\n') { ultimo = i; break; }
+            if (ultimo < 0) return;
+            int a = aplicar(nombre, new String(todo, 0, ultimo + 1, StandardCharsets.UTF_8), pos + ultimo + 1);
+            aplicadas += a;
+            cambios += a;
+            pos += ultimo + 1;
+            resto.reset();
+            resto.write(todo, ultimo + 1, todo.length - ultimo - 1);
+        }
     }
 
     private long posLeida(String archivo) {

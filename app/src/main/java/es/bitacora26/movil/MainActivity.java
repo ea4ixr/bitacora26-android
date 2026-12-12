@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.21";
+    static final String VERSION = "0.22";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2015,9 +2015,7 @@ public class MainActivity extends Activity {
         if (RadioclubMovil.OTRO.equals(est)) {
             LinearLayout t = tarjeta();
             t.addView(texto(radioclub.nombre(), 16, TEXTO, true));
-            t.addView(texto("FTP".equals(radioclub.conf("modo"))
-                    ? "Tu radioclub comparte sus datos por su FTP. En el móvil llegará en una próxima versión; de momento, desde el PC."
-                    : "Tu radioclub comparte sus datos con una carpeta de Google Drive, y Google no deja que el móvil la lea. Se hace desde el PC.", 13, GRIS, false));
+            t.addView(texto("Tu radioclub comparte sus datos con una carpeta de Google Drive, y Google no deja que el móvil la lea. Se hace desde el PC.", 13, GRIS, false));
             contenido.addView(t, separado(8));
             return;
         }
