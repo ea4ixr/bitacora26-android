@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.31";
+    static final String VERSION = "0.32";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2297,6 +2297,19 @@ public class MainActivity extends Activity {
         pl.leftMargin = dp(10);
         t.addView(logo, pl);
         contenido.addView(t, separado(8));
+        // Radioclubs sin servidor: el papel (Admin, Super Admin) sale de la llave personal, que sale de la contraseña de la cuenta
+        if (radioclub.porCarpeta() && !radioclub.tienePersonal()) {
+            LinearLayout av = tarjeta();
+            av.addView(texto("Tu papel también desde el móvil", 15, TEXTO, true));
+            av.addView(texto("Si en el radioclub eres Admin o Super Admin, escribe una vez la contraseña de tu cuenta de Bitácora 26 "
+                    + "(la misma que en tus PC). Así el móvil tiene tu mismo papel. La contraseña no se guarda.", 13, GRIS, false));
+            Button bc = boton("Escribir mi contraseña", CAMPO, NARANJA);
+            bc.setTextSize(14);
+            bc.setBackground(fondo(CAMPO, NARANJA, 10));
+            bc.setOnClickListener(x -> pedirContrasenaRc());
+            av.addView(bc, separado(8));
+            contenido.addView(av, separado(8));
+        }
 
         int nq = radioclub.numContactos(null), na = radioclub.numActividades();
         entradaRc("LOG Radioclub", "Los contactos de todos los socios · " + nq, "LOG");
@@ -3167,6 +3180,32 @@ public class MainActivity extends Activity {
             contenido.addView(t, separado(6));
         }
         contenido.addView(texto("Lo que puede cada papel se cambia en el PC Radioclub.", 12, GRIS, false), separado(8));
+    }
+
+    /** Contraseña de la cuenta, una vez, para la llave personal en los radioclubs sin servidor (no se guarda la contraseña). */
+    private void pedirContrasenaRc() {
+        EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        e.setHint("Contraseña de tu cuenta de Bitácora 26");
+        LinearLayout l = new LinearLayout(this);
+        l.setPadding(dp(20), dp(8), dp(20), 0);
+        l.addView(e, new LinearLayout.LayoutParams(-1, -2));
+        new AlertDialog.Builder(this).setTitle("Tu contraseña").setView(l)
+                .setPositiveButton("Aceptar", (d, w) -> {
+                    String clave = e.getText().toString();
+                    Toast.makeText(this, "Comprobando…", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        String r = radioclub.guardarContrasena(clave, operador());
+                        ui.post(() -> {
+                            if (r.isEmpty()) {
+                                Toast.makeText(this, "Hecho. Ahora se actualiza el radioclub.", Toast.LENGTH_LONG).show();
+                                actualizarRadioclub(true);
+                            } else Toast.makeText(this, r, Toast.LENGTH_LONG).show();
+                            if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+                        });
+                    }, "ContrasenaRc").start();
+                })
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private void cambiarPapel(RadioclubMovil.Socio so, String actual) {

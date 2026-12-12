@@ -36,7 +36,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     private static final Set<String> TIPOS_REGISTRO = new HashSet<>(Arrays.asList("SOCIO", "CUOTA", "RC", "LOGO", "ACT", "PERM", "EXPUL", "CARGO",
             "CLAVETEMP", "RCCLAVE", "ROL", "ADMIN", "VINC", "HOLA"));
     private static final Set<String> TIPOS_LEER = new HashSet<>();
-    static { TIPOS_LEER.addAll(TIPOS); TIPOS_LEER.addAll(TIPOS_REGISTRO); }
+    static { TIPOS_LEER.addAll(TIPOS); TIPOS_LEER.addAll(TIPOS_REGISTRO); TIPOS_LEER.addAll(CargosCarpeta.TIPOS); }
 
     /** Cómo está el radioclub en este móvil. */
     static final String SIN_CUENTA = "SIN_CUENTA", SIN_RADIOCLUB = "SIN_RADIOCLUB", QUITADO = "QUITADO",
@@ -62,7 +62,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     synchronized String informe() { return registro.toString(); }
 
     RadioclubMovil(Context c, Nube nube) {
-        super(c, "radioclub.db", null, 5);
+        super(c, "radioclub.db", null, 6);
         this.nube = nube;
     }
 
@@ -95,6 +95,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             crearTablas2(db);
             db.delete("leido", null, null);   // y otra vez, aplicando los permisos de quien hizo cada cambio (como los PC)
         }
+        if (antes < 6) crearTablas2(db);   // notas de cargos en la carpeta (los radioclubs sin servidor)
     }
 
     /** Versión 2: socios y ordenadores que se han presentado (HOLA). */
@@ -107,6 +108,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS autor (k TEXT PRIMARY KEY, dev TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS actd (uuid TEXT PRIMARY KEY, d TEXT)");   // todos los datos de cada actividad (umbrales, puntos…)     // quién creó cada cosa (para «cambiar lo de otro»)
         db.execSQL("CREATE TABLE IF NOT EXISTS expul (dev TEXT PRIMARY KEY, f INTEGER, del INTEGER)");
+        // Notas de cargos (PERS, LLAVE, PAPEL, NOTARIO, PERM) de los radioclubs que llevan los cargos en su carpeta
+        db.execSQL("CREATE TABLE IF NOT EXISTS nota (id TEXT PRIMARY KEY, tipo TEXT, clave TEXT, f INTEGER, dev TEXT, d TEXT)");
     }
 
     // ------------------------------------------------------------------ configuración
@@ -150,7 +153,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         apuntar("Base de datos: " + numContactos(null) + " contactos y " + actividades().size() + " actividades ya guardados; última vez: " + ultimaVez());
         String r = actualizarDentro();
         if (LISTO.equals(estado())) {
-            traerPapeles();
+            if (porCarpeta()) prepararCargosCarpeta();
+            else traerPapeles();
             presentarse();
         }
         ponerConf(getWritableDatabase(), "ultima", String.valueOf(System.currentTimeMillis()));
@@ -200,6 +204,12 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             boolean srv = v(m, "h").toLowerCase(java.util.Locale.ROOT).contains("bitacora26.es");
             ponerConf(db, "papelesSrv", srv ? "1" : "0");
             if (srv) traerPapeles();
+            else if (!"1".equals(conf("notasLeidas"))) {
+                // Desde la 0.31 también se leen las notas de cargos: los archivos se vuelven a leer una vez (no se duplica nada)
+                db.delete("leido", null, null);
+                ponerConf(db, "notasLeidas", "1");
+                apuntar("Se vuelve a leer todo una vez, para leer los cargos del radioclub");
+            }
             if (esServidorPropio(m.get("h"))) return traer(pub, carpeta(m.containsKey("d") ? m.get("d") : ""));
             return traerFtp(m);
         } catch (Throwable e) {
@@ -216,9 +226,9 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     private void borrarTodo() {
         SQLiteDatabase db = getWritableDatabase();
-        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota", "registro", "autor", "expul", "actd"}) db.delete(t, null, null);
-        // La llave del móvil para el radioclub se guarda (es del aparato, no del radioclub)
-        db.delete("conf", "k NOT IN ('llaveSemilla', 'llaveApuntada')", null);
+        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota", "registro", "autor", "expul", "actd", "nota"}) db.delete(t, null, null);
+        // La llave del móvil para el radioclub se guarda (es del aparato, no del radioclub), y la llave personal (es de la persona)
+        db.delete("conf", "k NOT IN ('llaveSemilla', 'llaveApuntada', 'persSemilla', 'persOp')", null);
     }
 
     static SortedMap<String, String> invitacion(String inv) {
@@ -420,6 +430,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
                 LineasRc.Linea l = LineasRc.leer(archivo, s, TIPOS_LEER);
                 if (l == null) continue;
                 if (TIPOS_REGISTRO.contains(l.tipo)) apuntarEnRegistro(db, archivo, l);
+                if (CargosCarpeta.TIPOS.contains(l.tipo)) {
+                    if (!"1".equals(conf("papelesSrv"))) guardarNota(db, archivo, l, s);
+                    continue;
+                }
                 if (!TIPOS.contains(l.tipo)) continue;
                 String no = sinPermiso(db, l);
                 if (no != null) { apuntar("  no se aplica " + l.tipo + " " + l.clave + ": " + no); continue; }
@@ -810,7 +824,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             JSONObject p = papelesLista.optJSONObject(i);
             if (p == null || p.optLong("hasta", 0) != 0) continue;
             String c = p.optString("cuenta", "").toUpperCase(java.util.Locale.ROOT);
-            if (!c.equals(cuenta.toUpperCase(java.util.Locale.ROOT))) continue;
+            if (porCarpeta() ? !c.equals(sinNumero(cuenta)) : !c.equals(cuenta.toUpperCase(java.util.Locale.ROOT))) continue;
             if ("SUPER".equals(p.optString("papel"))) return "SUPER";
             if ("ADMIN".equals(p.optString("papel"))) r = "ADMIN";
         }
@@ -819,6 +833,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     /** Pone el papel de una persona (lo comprueba el servidor: solo quien puede). Devuelve "" si ha ido bien o el error. */
     String ponerPapel(String cuenta, String papel) {
+        if (porCarpeta()) return ponerPapelEnCarpeta(cuenta, papel);
         try {
             JSONObject d = new JSONObject();
             d.put("club", conf("pub"));
@@ -839,12 +854,19 @@ final class RadioclubMovil extends SQLiteOpenHelper {
      * móvil (por el FTP del radioclub o por https, igual que al leer) y la aplica aquí. Se llama desde un hilo aparte.
      */
     synchronized String escribir(String tipo, String clave, SortedMap<String, String> datos, boolean borrar) {
+        return escribir(tipo, clave, datos, borrar, "");
+    }
+
+    /** adm: «RADIOCLUB» en las notas PAPEL (como el PC); vacío en lo demás. */
+    synchronized String escribir(String tipo, String clave, SortedMap<String, String> datos, boolean borrar, String adm) {
         try {
             SortedMap<String, String> inv = invitacionGuardada();
             if (inv == null) return "El móvil todavía no ha leído tu radioclub: pulsa Actualizar.";
-            apuntarLlave();
-            traerPapeles();   // así el servidor apunta la llave del móvil entre tus aparatos del radioclub
-            String llave = miLlave(), d = LineasRc.codificar(datos), adm = "";
+            if (!porCarpeta()) {   // CHARLIE SIERRA 26: los papeles van por el servidor
+                apuntarLlave();
+                traerPapeles();   // así el servidor apunta la llave del móvil entre tus aparatos del radioclub
+            }
+            String llave = miLlave(), d = LineasRc.codificar(datos);
             long f = System.currentTimeMillis();
             String msg = tipo + "\n" + clave + "\n" + f + "\n" + (borrar ? 1 : 0) + "\n" + d + "\n" + adm;
             SortedMap<String, String> linea = new java.util.TreeMap<>();
@@ -870,13 +892,182 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             apuntar("Escrito " + tipo + " " + clave + (borrar ? " (borrar)" : "") + " en " + archivo);
             LineasRc.Linea l = LineasRc.leer(archivo, LineasRc.codificar(linea), TIPOS_LEER);
             if (l != null) {
-                apuntarEnRegistro(getWritableDatabase(), archivo, l);
-                aplicarLinea(getWritableDatabase(), l);
+                if (TIPOS_REGISTRO.contains(l.tipo)) apuntarEnRegistro(getWritableDatabase(), archivo, l);
+                if (CargosCarpeta.TIPOS.contains(l.tipo)) guardarNota(getWritableDatabase(), archivo, l, LineasRc.codificar(linea));
+                else aplicarLinea(getWritableDatabase(), l);
             }
             return "";
         } catch (Exception e) {
             apuntar("ERROR al escribir " + tipo + ": " + e);
             return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
+    }
+
+    // ------------------------------------------------------------------ cargos en la carpeta (los demás radioclubs, sin servidor)
+    // Como los PC (Radioclub.java, 8-dic-2026): Super Admin y Admin son de la PERSONA, con su llave personal, que sale de la
+    // contraseña de su cuenta. El móvil dice en la carpeta que es de esa persona (nota PERS), lee las notas de cargos y, con
+    // permiso, cambia el papel de otros (notas PAPEL). La CHARLIE SIERRA 26 sigue por el servidor, como siempre.
+
+    /** ¿Este radioclub lleva los cargos en su carpeta? (todos menos los que tienen la carpeta en bitacora26.es) */
+    boolean porCarpeta() {
+        return LISTO.equals(estado()) && !"1".equals(conf("papelesSrv"));
+    }
+
+    /** ¿Ya se ha escrito la contraseña en este móvil (para la llave personal)? */
+    boolean tienePersonal() { return conf("persSemilla").length() == 64; }
+
+    private static String sinNumero(String s) { return s == null ? "" : s.trim().toUpperCase(java.util.Locale.ROOT).replaceAll("-\\d+$", ""); }
+
+    private static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format("%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    private byte[] semillaPersonal() {
+        String h = conf("persSemilla");
+        if (h.length() != 64) return null;
+        byte[] r = new byte[32];
+        for (int i = 0; i < 32; i++) r[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16);
+        return r;
+    }
+
+    private String miLlavePersonal() {
+        try { byte[] s = semillaPersonal(); return s == null ? "" : Ed25519Movil.publicaX509Base64(s); } catch (Exception e) { return ""; }
+    }
+
+    /**
+     * La contraseña de la cuenta de Bitácora 26: de ella sale la llave personal (la misma que en tus PC). No se guarda
+     * la contraseña, solo la llave. Devuelve "" si va bien o el motivo. Se llama desde un hilo aparte.
+     */
+    String guardarContrasena(String clave, String operador) {
+        if (clave == null || clave.isEmpty()) return "Escribe la contraseña.";
+        if (operador == null || operador.trim().isEmpty()) return "Pon antes tu indicativo (Más → Mi indicativo).";
+        try {
+            JSONObject d = new JSONObject();
+            d.put("clave", clave);
+            JSONObject r = nube.firmado(nube.cuenta(), "clave_comprobar", d);
+            if (r.optInt("_codigo") == 403 && Nube.error(r).toLowerCase(java.util.Locale.ROOT).contains("contraseña"))
+                return "La contraseña no es correcta.";
+        } catch (Exception sinInternet) {
+            apuntar("clave_comprobar: " + sinInternet);   // sin conexión: se sigue (si estuviera mal, solo quedarías de Socio)
+        }
+        try {
+            byte[] sem = Ed25519Movil.semillaPersonal(clave, operador);
+            SQLiteDatabase db = getWritableDatabase();
+            ponerConf(db, "persSemilla", hex(sem));
+            ponerConf(db, "persOp", operador.trim().toUpperCase(java.util.Locale.ROOT));
+            ponerConf(db, "persPublicada", "");
+            return "";
+        } catch (Exception e) {
+            return e.getMessage() == null ? "no se ha podido" : e.getMessage();
+        }
+    }
+
+    /** Guarda una nota de cargos leída de la carpeta, si las firmas están bien. */
+    private void guardarNota(SQLiteDatabase db, String archivo, LineasRc.Linea l, String texto) {
+        try {
+            if (l.borrar) return;
+            SortedMap<String, String> m = LineasRc.decodificar(texto.trim());
+            String adm = v(m, "adm");
+            String msg = l.tipo + "\n" + l.clave + "\n" + l.f + "\n0\n" + l.datos + "\n" + adm;
+            if (!Ed25519Movil.verificar(l.dev, msg, m.get("s"))) { apuntar("  nota " + l.tipo + " con la firma mal: no se usa"); return; }
+            SortedMap<String, String> x = LineasRc.decodificar(l.datos);
+            if (!CargosCarpeta.firmaPropiaBuena(l.tipo, l.clave, l.dev, x)) { apuntar("  nota " + l.tipo + " no válida: no se usa"); return; }
+            ContentValues cv = new ContentValues();
+            cv.put("id", archivo + ":" + l.f + ":" + l.tipo + ":" + l.clave);
+            cv.put("tipo", l.tipo); cv.put("clave", l.clave); cv.put("f", l.f); cv.put("dev", l.dev); cv.put("d", l.datos);
+            db.insertWithOnConflict("nota", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+        } catch (Exception e) {
+            apuntar("  nota " + l.tipo + ": " + e);
+        }
+    }
+
+    /** Todas las notas de cargos, repasadas como en los PC. */
+    private CargosCarpeta cargos() {
+        List<CargosCarpeta.Nota> l = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT tipo, clave, dev, f, d FROM nota", null)) {
+            while (c.moveToNext()) {
+                try { l.add(new CargosCarpeta.Nota(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), LineasRc.decodificar(c.getString(4)))); }
+                catch (Exception ignored) { }
+            }
+        }
+        return new CargosCarpeta(conf("pub"), l);
+    }
+
+    /** Antes de cada actualización: dice en la carpeta que este móvil es tuyo (una vez) y calcula los papeles. */
+    private void prepararCargosCarpeta() {
+        try {
+            String llave = miLlavePersonal();
+            byte[] sem = semillaPersonal();
+            if (sem != null && !llave.isEmpty()) {
+                String id = nube.cuenta().toUpperCase(java.util.Locale.ROOT), dev = miLlave();
+                if (!(llave + "\n" + id).equals(conf("persPublicada"))) {
+                    SortedMap<String, String> m = new java.util.TreeMap<>();
+                    m.put("k", llave); m.put("id", id);
+                    m.put("ps", Ed25519Movil.base64(Ed25519Movil.firmar(sem, ("B26-PERS\n" + dev + "\n" + llave + "\n" + id).getBytes(StandardCharsets.UTF_8))));
+                    String r = escribir("PERS", dev, m, false);
+                    if (r.isEmpty()) ponerConf(getWritableDatabase(), "persPublicada", llave + "\n" + id);
+                    else apuntar("Nota «este móvil es mío» no enviada: " + r);
+                }
+            }
+        } catch (Exception e) {
+            apuntar("Nota «este móvil es mío»: " + e);
+        }
+        calcularPapelesCarpeta();
+    }
+
+    /** Mi papel, lo que puede cada papel y el papel de cada persona, sacados de las notas de la carpeta. */
+    void calcularPapelesCarpeta() {
+        try {
+            CargosCarpeta cc = cargos();
+            long ahora = System.currentTimeMillis();
+            String dev = miLlave(), mio = cc.rolDe(dev, ahora);
+            String personal = miLlavePersonal();
+            if ("SOCIO".equals(mio) && !personal.isEmpty()) mio = cc.papelDeLlave(personal, 0);   // mi nota aún no ha llegado a la carpeta
+            if ("RC".equals(mio)) mio = "SUPER";
+            JSONObject perm = new JSONObject();
+            for (String rol : new String[]{"SUPER", "ADMIN", "SOCIO"}) perm.put(rol, cc.permisosDe(rol));
+            org.json.JSONArray lista = new org.json.JSONArray();
+            for (Map.Entry<String, String> e : cc.papelesPorPersona().entrySet()) {
+                JSONObject x = new JSONObject();
+                x.put("cuenta", e.getKey()); x.put("papel", e.getValue()); x.put("hasta", 0);
+                lista.put(x);
+            }
+            JSONObject r = new JSONObject();
+            r.put("mi_papel", mio); r.put("permisos", perm); r.put("papeles", lista); r.put("carpeta", true);
+            miPapel = mio;
+            permisosPapel = perm;
+            papelesLista = lista;
+            ponerConf(getWritableDatabase(), "papelesJson", r.toString());
+            apuntar("Papeles de la carpeta: mi papel " + mio + ", " + lista.length() + " personas con cargo");
+        } catch (Exception e) {
+            apuntar("Papeles de la carpeta: " + e);
+        }
+    }
+
+    /** Cambia el papel de una persona en la carpeta (notas PAPEL a cada una de sus llaves), como el PC. */
+    private String ponerPapelEnCarpeta(String cuenta, String papel) {
+        try {
+            CargosCarpeta cc = cargos();
+            java.util.Set<String> llaves = cc.llavesDe(cuenta);
+            if (llaves.isEmpty()) return "todavía no se conoce su llave personal: tiene que abrir la versión nueva de Bitácora 26 "
+                    + "y sincronizar con el radioclub al menos una vez. Después vuelve a probar.";
+            boolean tocaSuper = "SUPER".equals(papel);
+            for (String k : llaves) if ("SUPER".equals(cc.papelDeLlave(k, 0))) tocaSuper = true;
+            if (!tengoPermiso(tocaSuper ? "PERMISOS" : "ADMINS"))
+                return tocaSuper ? "solo el PC Radioclub y los Super Admin pueden poner o quitar Super Admin"
+                        : "tu papel no tiene el permiso de nombrar Admins";
+            for (String k : llaves) {
+                SortedMap<String, String> m = new java.util.TreeMap<>();
+                m.put("papel", papel); m.put("id", cuenta.trim().toUpperCase(java.util.Locale.ROOT));
+                String r = escribir("PAPEL", k, m, false, "RADIOCLUB");
+                if (!r.isEmpty()) return r;
+            }
+            calcularPapelesCarpeta();
+            return "";
+        } catch (Exception e) {
+            return e.getMessage() == null ? "no se ha podido" : e.getMessage();
         }
     }
 

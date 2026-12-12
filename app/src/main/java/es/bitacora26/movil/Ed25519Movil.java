@@ -116,6 +116,88 @@ final class Ed25519Movil {
         return sb.toString();
     }
 
+    /** Base64 normal (con o sin «=») a bytes. null si no vale. */
+    static byte[] deBase64(String t) {
+        if (t == null) return null;
+        final String abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        int buf = 0, bits = 0;
+        for (char c : t.trim().toCharArray()) {
+            if (c == '=') break;
+            int v = abc.indexOf(c);
+            if (v < 0) return null;
+            buf = buf << 6 | v;
+            bits += 6;
+            if (bits >= 8) { bits -= 8; o.write(buf >> bits & 0xff); }
+        }
+        return o.toByteArray();
+    }
+
+    /** Un punto a partir de sus 32 bytes, o null si no es un punto de la curva. */
+    private static BigInteger[] punto(byte[] b) {
+        if (b == null || b.length != 32) return null;
+        boolean impar = (b[31] & 0x80) != 0;
+        byte[] c = b.clone();
+        c[31] &= 0x7f;
+        BigInteger y = deLittle(c);
+        if (y.compareTo(P) >= 0) return null;
+        BigInteger x = xDeY(y, impar);
+        BigInteger xx = x.multiply(x).mod(P), yy = y.multiply(y).mod(P);
+        // -x² + y² = 1 + d·x²·y²
+        if (!yy.subtract(xx).mod(P).equals(BigInteger.ONE.add(D.multiply(xx).multiply(yy)).mod(P))) return null;
+        if (x.signum() == 0 && impar) return null;
+        return new BigInteger[]{x, y, BigInteger.ONE, x.multiply(y).mod(P)};
+    }
+
+    /**
+     * Comprueba una firma como Radioclub.verificar del PC: llave pública X.509 en base64, mensaje en UTF-8 y firma en base64.
+     */
+    static boolean verificar(String pubX509B64, String msg, String firmaB64) {
+        try {
+            byte[] pk = deBase64(pubX509B64), sig = deBase64(firmaB64);
+            if (pk == null || sig == null || pk.length != 44 || sig.length != 64) return false;
+            for (int i = 0; i < 12; i++) if (pk[i] != PREFIJO_X509[i]) return false;
+            byte[] a = Arrays.copyOfRange(pk, 12, 44), r = Arrays.copyOfRange(sig, 0, 32);
+            BigInteger s = deLittle(Arrays.copyOfRange(sig, 32, 64));
+            if (s.compareTo(L) >= 0) return false;
+            BigInteger[] pa = punto(a), pr = punto(r);
+            if (pa == null || pr == null) return false;
+            byte[] m = msg.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            BigInteger h = deLittle(sha512(r, a, m)).mod(L);
+            return Arrays.equals(codificar(multiplicar(B, s)), codificar(sumar(pr, multiplicar(pa, h))));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * La llave personal de una persona en el radioclub (semilla de 32 bytes), igual que Radioclub.llavePersonal del PC:
+     * llave de su contraseña (PBKDF2-HMAC-SHA256, sal «B26-SERVICIOS-1», 120.000 vueltas, como ClavesServicios.derivar)
+     * y de ahí HMAC-SHA256(llave, «B26-LLAVE-PERSONAL-1\n» + operador). Así es la misma en el móvil y en sus PC.
+     */
+    static byte[] semillaPersonal(String clave, String operador) throws Exception {
+        byte[] k = pbkdf2(clave.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                "B26-SERVICIOS-1".getBytes(java.nio.charset.StandardCharsets.UTF_8), 120_000);
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(k, "HmacSHA256"));
+        return mac.doFinal(("B26-LLAVE-PERSONAL-1\n" + operador.trim().toUpperCase(java.util.Locale.ROOT)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** PBKDF2 con HMAC-SHA256 y 32 bytes de salida, hecho a mano (los Android 7 no traen «PBKDF2WithHmacSHA256»). */
+    static byte[] pbkdf2(byte[] clave, byte[] sal, int vueltas) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(clave.length == 0 ? new byte[1] : clave, "HmacSHA256"));
+        if (clave.length == 0) throw new Exception("contraseña vacía");
+        mac.update(sal);
+        mac.update(new byte[]{0, 0, 0, 1});
+        byte[] u = mac.doFinal(), t = u.clone();
+        for (int i = 1; i < vueltas; i++) {
+            u = mac.doFinal(u);
+            for (int j = 0; j < t.length; j++) t[j] ^= u[j];
+        }
+        return t;
+    }
+
     /** Firma (64 bytes) del mensaje. */
     static byte[] firmar(byte[] semilla, byte[] msg) throws Exception {
         byte[] h = sha512(semilla);
