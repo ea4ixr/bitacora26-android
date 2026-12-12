@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.24";
+    static final String VERSION = "0.25";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2173,15 +2173,20 @@ public class MainActivity extends Activity {
     private View logoRadioclub(int tam) {
         android.graphics.Bitmap b = radioclub.logo();
         if (b != null) {
-            // El círculo se hace con un cuadrado sacado del centro del logo: si el logo no es cuadrado, así no se estira
-            int lado = Math.min(b.getWidth(), b.getHeight());
-            if (b.getWidth() != b.getHeight()) b = android.graphics.Bitmap.createBitmap(b, (b.getWidth() - lado) / 2, (b.getHeight() - lado) / 2, lado, lado);
+            // El logo entero, sin estirarlo ni recortarlo: se centra en un cuadrado del lado mayor (lo que sobra, transparente)
+            // y luego va en el círculo. Un logo redondo u ovalado cabe entero dentro del círculo.
+            int lado = Math.max(b.getWidth(), b.getHeight());
+            if (b.getWidth() != b.getHeight()) {
+                android.graphics.Bitmap cuadrado = android.graphics.Bitmap.createBitmap(lado, lado, android.graphics.Bitmap.Config.ARGB_8888);
+                new android.graphics.Canvas(cuadrado).drawBitmap(b, (lado - b.getWidth()) / 2f, (lado - b.getHeight()) / 2f, new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+                b = cuadrado;
+            }
             ImageView iv = new ImageView(this);
             androidx.core.graphics.drawable.RoundedBitmapDrawable r = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(getResources(), b);
             r.setCircular(true);
             iv.setImageDrawable(r);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setBackground(fondo(Color.WHITE, NARANJA, tam / 2));
+            iv.setBackground(fondo(TARJETA, NARANJA, tam / 2));
             iv.setPadding(dp(2), dp(2), dp(2), dp(2));
             iv.setContentDescription("Logo del radioclub");
             return iv;
