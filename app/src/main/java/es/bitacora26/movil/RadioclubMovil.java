@@ -113,6 +113,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         apuntar("Empieza. App " + MainActivity.VERSION + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         apuntar("Base de datos: " + numContactos(null) + " contactos y " + actividades().size() + " actividades ya guardados; última vez: " + ultimaVez());
         String r = actualizarDentro();
+        ponerConf(getWritableDatabase(), "ultima", String.valueOf(System.currentTimeMillis()));
         apuntar("Termina: " + r + " (estado " + estado() + ", " + numContactos(null) + " contactos)");
         fase = "";
         return r;
@@ -139,7 +140,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
                 ponerConf(db, "carpeta", m.containsKey("d") ? m.get("d") : "");
                 db.setTransactionSuccessful();
             } finally { db.endTransaction(); }
-            apuntar("Invitación: tipo " + m.get("tipo") + ", propio " + esServidorPropio(m.get("h")));
+            apuntar("Invitación: tipo " + m.get("tipo") + ", servidor «" + m.get("h") + "», puerto " + m.get("p") + ", propio " + esServidorPropio(m.get("h"))
+                    + ", del radioclub " + r.optBoolean("por_radioclub") + ", campos " + m.keySet());
             if (!"FTP".equals(m.get("tipo")) || !esServidorPropio(m.get("h"))) {
                 ponerConf(db, "modo", "FTP".equals(m.get("tipo")) ? "FTP" : "CARPETA");
                 guardarEstado(OTRO);

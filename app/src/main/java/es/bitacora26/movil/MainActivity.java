@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.20";
+    static final String VERSION = "0.21";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private ProgressBar barraRc;
     private TextView textoBarraRc;
     private int vueltaBarraRc = 0;
+    private long ultimoIntentoRc = 0;
     private Qrz qrz;
     private Wifi wifi;
     private Central central;
@@ -1984,7 +1985,11 @@ public class MainActivity extends Activity {
         if (!nube.conectada()) est = RadioclubMovil.SIN_CUENTA;
         contenido.addView(titulo(RadioclubMovil.LISTO.equals(est) ? radioclub.nombre() : "Radioclub"));
         // Al entrar, se mira solo si hay algo nuevo (como mucho una vez cada 2 minutos)
-        if (nube.conectada() && !actualizandoRc && System.currentTimeMillis() - radioclub.ultimaVez() > 120_000) ui.post(() -> actualizarRadioclub(false));
+        // Al entrar, se mira solo si hay algo nuevo, como mucho una vez cada 2 minutos (nunca en bucle)
+        if (nube.conectada() && !actualizandoRc && System.currentTimeMillis() - ultimoIntentoRc > 120_000) {
+            ultimoIntentoRc = System.currentTimeMillis();
+            ui.post(() -> actualizarRadioclub(false));
+        }
 
         if (RadioclubMovil.SIN_CUENTA.equals(est)) {
             LinearLayout t = tarjeta();
@@ -2177,7 +2182,7 @@ public class MainActivity extends Activity {
                 if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
                 if (avisar && !r.isEmpty()) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
                 // Al terminar, el informe va solo al servidor (para ver si funciona)
-                if (!"Al día.".equals(r)) enviarInformeRc("Al terminar: " + r);
+                if (r.startsWith("No se ha podido") || radioclub.cambios > 0) enviarInformeRc("Al terminar: " + r);
             });
         }, "Radioclub").start();
     }
