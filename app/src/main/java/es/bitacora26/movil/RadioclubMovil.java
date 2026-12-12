@@ -38,6 +38,23 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     private final Nube nube;
 
+    // ---- Lo que se ve mientras trabaja (barra de progreso) y el informe para el servidor
+    volatile String fase = "";
+    volatile long bajado = 0, porBajar = 0;
+    volatile int archivoN = 0, archivos = 0, cambios = 0;
+    private final StringBuilder registro = new StringBuilder();
+    private long inicio = 0;
+
+    /** Apunta una línea en el informe (con los segundos desde que empezó). */
+    synchronized void apuntar(String s) {
+        long ms = inicio == 0 ? 0 : System.currentTimeMillis() - inicio;
+        registro.append(String.format(java.util.Locale.ROOT, "[%6.1f s] ", ms / 1000.0)).append(s).append('\n');
+        if (registro.length() > 300_000) registro.delete(0, registro.length() - 250_000);
+    }
+
+    /** El informe de la última vez (o de la que está en marcha). */
+    synchronized String informe() { return registro.toString(); }
+
     RadioclubMovil(Context c, Nube nube) {
         super(c, "radioclub.db", null, 1);
         this.nube = nube;
@@ -90,10 +107,23 @@ final class RadioclubMovil extends SQLiteOpenHelper {
      * Mira con la cuenta en qué radioclub está la persona y trae lo nuevo. Devuelve un texto corto para enseñar.
      * Se llama desde un hilo aparte (hace peticiones a internet).
      */
-    synchronized String actualizar() {
+    String actualizar() {
+        synchronized (this) { registro.setLength(0); inicio = System.currentTimeMillis(); }
+        fase = "Mirando tu radioclub…"; bajado = 0; porBajar = 0; archivoN = 0; archivos = 0; cambios = 0;
+        apuntar("Empieza. App " + MainActivity.VERSION + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+        apuntar("Base de datos: " + numContactos(null) + " contactos y " + actividades().size() + " actividades ya guardados; última vez: " + ultimaVez());
+        String r = actualizarDentro();
+        apuntar("Termina: " + r + " (estado " + estado() + ", " + numContactos(null) + " contactos)");
+        fase = "";
+        return r;
+    }
+
+    private synchronized String actualizarDentro() {
         if (!nube.conectada()) { guardarEstado(SIN_CUENTA); return "Conecta tu cuenta de Bitácora 26 (Más → Cluster)."; }
         try {
+            long t0 = System.currentTimeMillis();
             JSONObject r = nube.firmado(nube.cuenta(), "rc_leer", new JSONObject());
+            apuntar("rc_leer: código " + r.optInt("_codigo") + " en " + (System.currentTimeMillis() - t0) + " ms; invitación " + (r.optString("inv", "").isEmpty() ? "vacía" : "sí") + (r.optBoolean("quitado") ? "; QUITADO" : ""));
             if (r.optInt("_codigo") != 200) return Nube.error(r);
             if (r.optBoolean("quitado")) { borrarTodo(); guardarEstado(QUITADO); return "El radioclub te ha quitado de socio."; }
             String inv = r.optString("inv", "");
@@ -109,6 +139,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
                 ponerConf(db, "carpeta", m.containsKey("d") ? m.get("d") : "");
                 db.setTransactionSuccessful();
             } finally { db.endTransaction(); }
+            apuntar("Invitación: tipo " + m.get("tipo") + ", propio " + esServidorPropio(m.get("h")));
             if (!"FTP".equals(m.get("tipo")) || !esServidorPropio(m.get("h"))) {
                 ponerConf(db, "modo", "FTP".equals(m.get("tipo")) ? "FTP" : "CARPETA");
                 guardarEstado(OTRO);
@@ -116,7 +147,9 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             }
             guardarEstado(LISTO);
             return traer(pub, carpeta(m.containsKey("d") ? m.get("d") : ""));
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            apuntar("ERROR: " + e);
+            for (StackTraceElement el : e.getStackTrace()) if (el.getClassName().startsWith("es.bitacora26")) apuntar("   en " + el);
             return "No se ha podido actualizar: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
     }
@@ -168,6 +201,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             r = nube.firmado(nube.cuenta(), accion, d);
             if (r.optInt("_codigo") != 409) break;   // dos peticiones a la vez: se repite una vez
         }
+        if (r.optInt("_codigo") != 200) apuntar(accion + ": código " + r.optInt("_codigo") + " · " + r.optString("error", ""));
         if (r.optInt("_codigo") == 403) throw new Exception("tu cuenta no tiene acceso a los datos del radioclub (pide al radioclub que revise tu alta de socio)");
         if (r.optInt("_codigo") != 200) throw new Exception(Nube.error(r));
         return r;
@@ -177,16 +211,30 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         JSONObject base = new JSONObject();
         base.put("club", club);
         base.put("carpeta", carpeta);
+        long t0 = System.currentTimeMillis();
         JSONObject arch = pedir("rc_archivos", base).optJSONObject("archivos");
+        apuntar("rc_archivos: " + (arch == null ? "sin lista" : arch.length() + " archivos") + " en " + (System.currentTimeMillis() - t0) + " ms");
         int nuevas = 0;
         if (arch != null) {
+            // Primero se cuenta lo que hay que bajar (para la barra)
+            List<String> nombres = new ArrayList<>();
             Iterator<String> it = arch.keys();
+            long total = 0;
             while (it.hasNext()) {
                 String n = it.next();
                 if (LineasRc.huellaDeArchivo(n) == null) continue;
                 long tam = arch.optLong(n, 0), pos = posLeida(n);
+                apuntar("  " + n + ": " + tam + " bytes, leído hasta " + pos);
                 if (tam <= pos) continue;
-                nuevas += traerArchivo(club, carpeta, n, pos, tam);
+                nombres.add(n);
+                total += tam - pos;
+            }
+            porBajar = total; archivos = nombres.size();
+            apuntar("Hay que bajar " + total + " bytes de " + nombres.size() + " archivos");
+            for (String n : nombres) {
+                archivoN++;
+                fase = "Bajando los datos del radioclub";
+                nuevas += traerArchivo(club, carpeta, n, posLeida(n), arch.optLong(n, 0));
             }
         }
         ponerConf(getWritableDatabase(), "ultima", String.valueOf(System.currentTimeMillis()));
@@ -206,9 +254,13 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         while (pos + resto.size() < tam) {
             JSONObject d = new JSONObject();
             d.put("club", club); d.put("carpeta", carpeta); d.put("nombre", nombre); d.put("desde", pos + resto.size());
+            long t0 = System.currentTimeMillis();
             JSONObject r = pedir("rc_bajar", d);
             byte[] trozo = Base64.decode(r.optString("datos", ""), Base64.DEFAULT);
+            long t1 = System.currentTimeMillis();
+            apuntar("  rc_bajar " + nombre + " desde " + (pos + resto.size()) + ": " + trozo.length + " bytes en " + (t1 - t0) + " ms");
             if (trozo.length == 0) break;
+            bajado += trozo.length;
             tam = Math.max(tam, r.optLong("tam", tam));
             resto.write(trozo);
             byte[] todo = resto.toByteArray();
@@ -216,7 +268,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             for (int i = todo.length - 1; i >= 0; i--) if (todo[i] == '\n') { ultimo = i; break; }
             if (ultimo < 0) continue;   // aún no hay ninguna línea entera (una línea muy larga, como el logo)
             String texto = new String(todo, 0, ultimo + 1, StandardCharsets.UTF_8);
-            aplicadas += aplicar(nombre, texto, pos + ultimo + 1);
+            int a = aplicar(nombre, texto, pos + ultimo + 1);
+            aplicadas += a;
+            cambios += a;
+            apuntar("    aplicados " + a + " cambios en " + (System.currentTimeMillis() - t1) + " ms");
             pos += ultimo + 1;
             resto.reset();
             resto.write(todo, ultimo + 1, todo.length - ultimo - 1);

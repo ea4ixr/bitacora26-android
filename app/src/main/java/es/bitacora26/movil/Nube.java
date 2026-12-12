@@ -125,6 +125,28 @@ final class Nube {
         return b.toByteArray();
     }
 
+    /**
+     * Manda un informe anónimo al servidor (el mismo buzón que el informe del CAT del PC): sin cuenta, sin indicativo.
+     * Devuelve el número del informe (8 cifras) para decírselo a quien lo revisa.
+     */
+    static String enviarInforme(String texto, String nota) throws Exception {
+        byte[] b = new byte[4];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder id = new StringBuilder();
+        for (byte x : b) id.append(String.format("%02x", x & 0xff));
+        JSONObject p = new JSONObject();
+        p.put("i", id.toString());
+        p.put("v", "Móvil " + MainActivity.VERSION);
+        p.put("m", Build.MANUFACTURER + " " + Build.MODEL);
+        p.put("c", "radioclub");
+        p.put("s", "Android " + Build.VERSION.RELEASE);
+        p.put("n", nota);
+        p.put("t", texto);
+        JSONObject r = post("/informe_cat", p);
+        if (r.getInt("_codigo") != 200) throw new Exception(error(r));
+        return id.toString();
+    }
+
     static String error(JSONObject r) {
         String e = r.optString("error", "");
         return e.isEmpty() ? "No hay conexión con bitacora26.es" : e;

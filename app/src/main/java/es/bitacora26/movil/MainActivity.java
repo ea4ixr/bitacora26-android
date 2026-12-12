@@ -28,6 +28,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -62,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.19";
+    static final String VERSION = "0.20";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -80,7 +81,10 @@ public class MainActivity extends Activity {
     private Nube nube;
     private RadioclubMovil radioclub;
     private volatile boolean actualizandoRc = false;
-    private String buscaRc = "", rcAct = null, avisoRc = "";
+    private String buscaRc = "", rcAct = null, avisoRc = "", informeRc = "";
+    private ProgressBar barraRc;
+    private TextView textoBarraRc;
+    private int vueltaBarraRc = 0;
     private Qrz qrz;
     private Wifi wifi;
     private Central central;
@@ -1980,7 +1984,7 @@ public class MainActivity extends Activity {
         if (!nube.conectada()) est = RadioclubMovil.SIN_CUENTA;
         contenido.addView(titulo(RadioclubMovil.LISTO.equals(est) ? radioclub.nombre() : "Radioclub"));
         // Al entrar, se mira solo si hay algo nuevo (como mucho una vez cada 2 minutos)
-        if (nube.conectada() && !actualizandoRc && System.currentTimeMillis() - radioclub.ultimaVez() > 120_000) actualizarRadioclub(false);
+        if (nube.conectada() && !actualizandoRc && System.currentTimeMillis() - radioclub.ultimaVez() > 120_000) ui.post(() -> actualizarRadioclub(false));
 
         if (RadioclubMovil.SIN_CUENTA.equals(est)) {
             LinearLayout t = tarjeta();
@@ -1990,10 +1994,10 @@ public class MainActivity extends Activity {
             contenido.addView(t, separado(8));
             return;
         }
-        if (actualizandoRc && radioclub.ultimaVez() == 0) {
-            contenido.addView(texto("Mirando tu radioclub…", 14, GRIS, false), separado(8));
-            return;
-        }
+        barraRc = null; textoBarraRc = null;
+        if (actualizandoRc) tarjetaProgresoRc();
+        if (!informeRc.isEmpty()) contenido.addView(texto(informeRc, 12, GRIS, false), separado(6));
+        if (actualizandoRc && radioclub.ultimaVez() == 0) return;
         if (RadioclubMovil.QUITADO.equals(est)) {
             contenido.addView(texto("El radioclub te ha quitado de socio.", 14, GRIS, false), separado(8));
             return;
@@ -2017,7 +2021,7 @@ public class MainActivity extends Activity {
         long ult = radioclub.ultimaVez();
         String cuando = ult == 0 ? "" : new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(ult));
         contenido.addView(texto("Solo para ver. Apuntar y cambiar cosas del radioclub llegará en la siguiente versión."
-                + (actualizandoRc ? " Actualizando…" : cuando.isEmpty() ? "" : " Actualizado a las " + cuando + ".")
+                + (actualizandoRc ? "" : cuando.isEmpty() ? "" : " Actualizado a las " + cuando + ".")
                 + (avisoRc.isEmpty() ? "" : "\n" + avisoRc), 13, GRIS, false));
         botonActualizarRc();
 
@@ -2107,11 +2111,64 @@ public class MainActivity extends Activity {
         contenido.addView(b, separado(8));
     }
 
+    /** La barra de progreso mientras trae los datos del radioclub, con el botón para mandar el informe. */
+    private void tarjetaProgresoRc() {
+        LinearLayout t = tarjeta();
+        textoBarraRc = texto("Mirando tu radioclub…", 14, TEXTO, true);
+        t.addView(textoBarraRc);
+        barraRc = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        barraRc.setMax(1000);
+        barraRc.setIndeterminate(true);
+        t.addView(barraRc, separado(8));
+        Button inf = boton("Enviar informe ahora", CAMPO, TEXTO);
+        inf.setTextSize(13);
+        inf.setOnClickListener(v -> enviarInformeRc("Enviado a mano mientras trabajaba"));
+        t.addView(inf, separado(8));
+        contenido.addView(t, separado(8));
+        int vuelta = ++vueltaBarraRc;
+        refrescarBarraRc(vuelta);
+    }
+
+    /** Pone al día la barra cada medio segundo, sin rehacer la pantalla. */
+    private void refrescarBarraRc(int vuelta) {
+        if (vuelta != vueltaBarraRc || barraRc == null || textoBarraRc == null || !actualizandoRc) return;
+        long total = radioclub.porBajar, hecho = radioclub.bajado;
+        String fase = radioclub.fase;
+        if (total > 0) {
+            barraRc.setIndeterminate(false);
+            barraRc.setProgress((int) Math.min(1000, hecho * 1000 / total));
+            textoBarraRc.setText(String.format(Locale.ROOT, "%s: %.1f MB de %.1f MB (archivo %d de %d) · %d cambios",
+                    fase.isEmpty() ? "Bajando" : fase, hecho / 1048576.0, total / 1048576.0, radioclub.archivoN, radioclub.archivos, radioclub.cambios));
+        } else {
+            barraRc.setIndeterminate(true);
+            textoBarraRc.setText(fase.isEmpty() ? "Mirando tu radioclub…" : fase);
+        }
+        ui.postDelayed(() -> refrescarBarraRc(vuelta), 500);
+    }
+
+    /** Manda al servidor el informe de lo que ha hecho (o está haciendo) el radioclub del móvil. */
+    private void enviarInformeRc(String nota) {
+        String texto = radioclub.informe();
+        new Thread(() -> {
+            String r;
+            try { r = "Informe enviado. Número: " + Nube.enviarInforme(texto, nota); }
+            catch (Exception e) { r = "No se ha podido enviar el informe: " + e.getMessage(); }
+            String fin = r;
+            ui.post(() -> {
+                informeRc = fin;
+                if ("RADIOCLUB".equals(pantalla) && !actualizandoRc) mostrar("RADIOCLUB");
+                else Toast.makeText(this, fin, Toast.LENGTH_LONG).show();
+            });
+        }, "Informe").start();
+    }
+
     /** Trae lo nuevo del radioclub en un hilo aparte (puede tardar la primera vez). */
     private void actualizarRadioclub(boolean avisar) {
         if (actualizandoRc) return;
         if (!hayRed) { if (avisar) Toast.makeText(this, "Sin conexión", Toast.LENGTH_SHORT).show(); return; }
         actualizandoRc = true;
+        informeRc = "";
+        if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
         new Thread(() -> {
             String r = radioclub.actualizar();
             ui.post(() -> {
@@ -2119,6 +2176,8 @@ public class MainActivity extends Activity {
                 avisoRc = r.startsWith("No se ha podido") || RadioclubMovil.SIN_RADIOCLUB.equals(radioclub.estado()) ? r : "";
                 if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
                 if (avisar && !r.isEmpty()) Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
+                // Al terminar, el informe va solo al servidor (para ver si funciona)
+                if (!"Al día.".equals(r)) enviarInformeRc("Al terminar: " + r);
             });
         }, "Radioclub").start();
     }
