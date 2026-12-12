@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.22";
+    static final String VERSION = "0.23";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
     private Nube nube;
     private RadioclubMovil radioclub;
     private volatile boolean actualizandoRc = false;
-    private String buscaRc = "", rcAct = null, avisoRc = "", informeRc = "";
+    private String buscaRc = "", rcAct = null, avisoRc = "", informeRc = "", rcVista = "INICIO";
     private ProgressBar barraRc;
     private TextView textoBarraRc;
     private int vueltaBarraRc = 0;
@@ -1983,7 +1983,7 @@ public class MainActivity extends Activity {
     private void pantallaRadioclub() {
         String est = radioclub.estado();
         if (!nube.conectada()) est = RadioclubMovil.SIN_CUENTA;
-        contenido.addView(titulo(RadioclubMovil.LISTO.equals(est) ? radioclub.nombre() : "Radioclub"));
+        if (!RadioclubMovil.LISTO.equals(est) || "INICIO".equals(rcVista)) contenido.addView(titulo("Radioclub"));
         // Al entrar, se mira solo si hay algo nuevo (como mucho una vez cada 2 minutos)
         // Al entrar, se mira solo si hay algo nuevo, como mucho una vez cada 2 minutos (nunca en bucle)
         if (nube.conectada() && !actualizandoRc && System.currentTimeMillis() - ultimoIntentoRc > 120_000) {
@@ -2000,7 +2000,7 @@ public class MainActivity extends Activity {
             return;
         }
         barraRc = null; textoBarraRc = null;
-        if (actualizandoRc) tarjetaProgresoRc();
+        if (actualizandoRc && (!RadioclubMovil.LISTO.equals(est) || "INICIO".equals(rcVista))) tarjetaProgresoRc();
         if (!informeRc.isEmpty()) contenido.addView(texto(informeRc, 12, GRIS, false), separado(6));
         if (actualizandoRc && radioclub.ultimaVez() == 0) return;
         if (RadioclubMovil.QUITADO.equals(est)) {
@@ -2020,26 +2020,25 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // LISTO: solo ver, de momento
-        long ult = radioclub.ultimaVez();
-        String cuando = ult == 0 ? "" : new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(ult));
-        contenido.addView(texto("Solo para ver. Apuntar y cambiar cosas del radioclub llegará en la siguiente versión."
-                + (actualizandoRc ? "" : cuando.isEmpty() ? "" : " Actualizado a las " + cuando + ".")
-                + (avisoRc.isEmpty() ? "" : "\n" + avisoRc), 13, GRIS, false));
-        botonActualizarRc();
-
-        String vista = prefs.getString("rcVista", "LOG");
-        LinearLayout cambio = new LinearLayout(this);
-        cambio.setOrientation(LinearLayout.HORIZONTAL);
-        cambio.setBaselineAligned(false);
-        for (String[] v : new String[][]{{"LOG", "LOG Radioclub (" + radioclub.numContactos(null) + ")"}, {"ACT", "Actividades"}}) {
-            Button b = ficha(v[1], v[0].equals(vista));
-            b.setOnClickListener(x -> { prefs.edit().putString("rcVista", v[0]).apply(); rcAct = null; mostrar("RADIOCLUB"); });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
-            p.rightMargin = dp(6);
-            cambio.addView(b, p);
+        // LISTO
+        String vista = rcVista;
+        if ("INICIO".equals(vista)) { inicioRadioclub(); return; }
+        TextView volver = texto("‹ Radioclub", 15, AZUL, true);
+        volver.setPadding(0, dp(4), 0, dp(4));
+        volver.setOnClickListener(x -> { rcVista = "INICIO"; rcAct = null; buscaRc = ""; mostrar("RADIOCLUB"); });
+        contenido.addView(volver);
+        if ("DATOS".equals(vista)) { datosRadioclub(); return; }
+        if ("CONEXION".equals(vista)) {
+            contenido.addView(titulo("Cómo se conecta"));
+            LinearLayout t = tarjeta();
+            t.addView(texto("● Conectado con tu cuenta", 16, VERDE_RC, true));
+            t.addView(texto("El móvil usa los mismos datos que los ordenadores de los socios. Vienen con tu cuenta de Bitácora 26: no tienes que poner nada.", 13, GRIS, false));
+            t.addView(texto("De momento el móvil solo lee del radioclub: no cambia nada.", 13, GRIS, false));
+            contenido.addView(t, separado(8));
+            return;
         }
-        contenido.addView(cambio, separado(12));
+        contenido.addView(titulo("ACT".equals(vista) ? "Actividades del radioclub" : "LOG Radioclub"));
+        if (actualizandoRc) tarjetaProgresoRc();
 
         if ("ACT".equals(vista) && rcAct == null) {
             List<RadioclubMovil.Actividad> acts = radioclub.actividades();
@@ -2106,6 +2105,115 @@ public class MainActivity extends Activity {
         }
         if (l.size() >= 300) contenido.addView(texto("Salen los 300 más nuevos: escribe algo para buscar.", 12, GRIS, false), separado(8));
     }
+
+    private static final int VERDE_RC = Color.rgb(110, 210, 140);
+
+    /** Inicio del radioclub (como la visual): tarjeta con nombre, indicativos, estado y logo; y las entradas. */
+    private void inicioRadioclub() {
+        java.util.SortedMap<String, String> d = radioclub.datosRc();
+        LinearLayout t = tarjeta();
+        t.setOrientation(LinearLayout.HORIZONTAL);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout izq = new LinearLayout(this);
+        izq.setOrientation(LinearLayout.VERTICAL);
+        izq.addView(texto(radioclub.nombre(), 18, TEXTO, true));
+        List<String> inds = new ArrayList<>();
+        if (!v(d, "RADIOCLUB_IND_HF").isEmpty()) inds.add(v(d, "RADIOCLUB_IND_HF"));
+        if (!v(d, "RADIOCLUB_IND_CB").isEmpty()) inds.add(v(d, "RADIOCLUB_IND_CB"));
+        if (!inds.isEmpty()) izq.addView(texto(String.join(" · ", inds), 14, NARANJA, true));
+        long ult = radioclub.ultimaVez();
+        String cuando = ult == 0 ? "" : new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(ult));
+        izq.addView(texto(actualizandoRc ? "● Conectado · actualizando…" : "● Conectado" + (cuando.isEmpty() ? "" : " · actualizado a las " + cuando), 13, VERDE_RC, false));
+        if (!avisoRc.isEmpty()) izq.addView(texto(avisoRc, 12, ROJO, false));
+        t.addView(izq, new LinearLayout.LayoutParams(0, -2, 1));
+        View logo = logoRadioclub(76);
+        logo.setOnClickListener(x -> { rcVista = "DATOS"; mostrar("RADIOCLUB"); });
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(76), dp(76));
+        pl.leftMargin = dp(10);
+        t.addView(logo, pl);
+        contenido.addView(t, separado(8));
+
+        int nq = radioclub.numContactos(null), na = radioclub.numActividades();
+        entradaRc("LOG Radioclub", "Los contactos de todos los socios · " + nq, "LOG");
+        entradaRc("Actividades del radioclub", na + (na == 1 ? " actividad" : " actividades") + " · sus contactos", "ACT");
+        entradaRc("Socios", "Llega en la siguiente versión", null);
+        entradaRc("Cuotas", "Llega en la siguiente versión", null);
+        entradaRc("Permisos", "Llega en la siguiente versión", null);
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setBaselineAligned(false);
+        fila.addView(cajaRc("Datos y logo", "Del radioclub", "DATOS"), new LinearLayout.LayoutParams(0, -1, 1));
+        View reg = cajaRc("Registro", "Llega en la siguiente versión", null);
+        LinearLayout.LayoutParams pr = new LinearLayout.LayoutParams(0, -1, 1);
+        pr.leftMargin = dp(8);
+        fila.addView(reg, pr);
+        contenido.addView(fila, separado(8));
+        botonActualizarRc();
+        Button con = boton("Cómo se conecta el móvil al radioclub", CAMPO, TEXTO);
+        con.setTextSize(14);
+        con.setOnClickListener(x -> { rcVista = "CONEXION"; mostrar("RADIOCLUB"); });
+        contenido.addView(con, separado(8));
+    }
+
+    private void entradaRc(String nombre, String detalle, String destino) {
+        contenido.addView(cajaRc(nombre, detalle, destino), separado(8));
+    }
+
+    /** Una entrada del inicio del radioclub. Sin destino = todavía no está (se ve más apagada). */
+    private LinearLayout cajaRc(String nombre, String detalle, String destino) {
+        LinearLayout t = tarjeta();
+        t.addView(texto(nombre, 15, destino == null ? GRIS : TEXTO, true));
+        t.addView(texto(detalle, 12, GRIS, false));
+        if (destino == null) t.setAlpha(0.55f);
+        else t.setOnClickListener(x -> { rcVista = destino; rcAct = null; buscaRc = ""; mostrar("RADIOCLUB"); });
+        return t;
+    }
+
+    /** El logo del radioclub en un círculo (o sus iniciales si no tiene logo). */
+    private View logoRadioclub(int tam) {
+        android.graphics.Bitmap b = radioclub.logo();
+        if (b != null) {
+            ImageView iv = new ImageView(this);
+            androidx.core.graphics.drawable.RoundedBitmapDrawable r = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(getResources(), b);
+            r.setCircular(true);
+            iv.setImageDrawable(r);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(fondo(Color.WHITE, NARANJA, tam / 2));
+            iv.setPadding(dp(2), dp(2), dp(2), dp(2));
+            iv.setContentDescription("Logo del radioclub");
+            return iv;
+        }
+        StringBuilder ini = new StringBuilder();
+        for (String w : radioclub.nombre().split("\\s+")) if (!w.isEmpty() && ini.length() < 4) ini.append(Character.isDigit(w.charAt(0)) ? w : w.substring(0, 1));
+        TextView tv = texto(ini.toString(), 18, OSCURO, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackground(fondo(NARANJA, NARANJA, tam / 2));
+        tv.setContentDescription("Logo del radioclub");
+        return tv;
+    }
+
+    /** Datos y logo del radioclub (de momento, solo para ver). */
+    private void datosRadioclub() {
+        contenido.addView(titulo("Datos del radioclub"));
+        View logo = logoRadioclub(120);
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(120), dp(120));
+        pl.gravity = Gravity.CENTER_HORIZONTAL;
+        pl.topMargin = dp(8);
+        contenido.addView(logo, pl);
+        java.util.SortedMap<String, String> d = radioclub.datosRc();
+        String[][] campos = {{"RADIOCLUB_NOMBRE", "Nombre"}, {"RADIOCLUB_IND_HF", "Indicativo HF"}, {"RADIOCLUB_IND_CB", "Indicativo CB"},
+                {"RADIOCLUB_IND_ESP", "Indicativos especiales"}, {"RADIOCLUB_QTH", "QTH"}, {"RADIOCLUB_GRID", "Locator"}, {"RADIOCLUB_WEB", "Web"}};
+        LinearLayout t = tarjeta();
+        for (String[] c : campos) {
+            t.addView(texto(c[1], 12, GRIS, false));
+            String val = v(d, c[0]);
+            t.addView(texto(val.isEmpty() ? "—" : val, 16, TEXTO, true));
+        }
+        contenido.addView(t, separado(12));
+        contenido.addView(texto("Solo para ver: cambiar los datos y el logo llegará en la siguiente versión (pedirá el permiso «Datos»).", 12, GRIS, false), separado(8));
+    }
+
+    private static String v(java.util.SortedMap<String, String> m, String k) { String s = m.get(k); return s == null ? "" : s.trim(); }
 
     private void botonActualizarRc() {
         Button b = boton(actualizandoRc ? "Actualizando…" : "Actualizar", CAMPO, TEXTO);

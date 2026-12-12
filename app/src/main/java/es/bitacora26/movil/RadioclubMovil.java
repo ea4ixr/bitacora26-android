@@ -30,7 +30,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     /** Igual que en el PC (Radioclub.java, CARPETA_SYNC). */
     static final String CARPETA_SYNC = "Bitacora 26 - radioclub";
-    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC"));
+    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO"));
 
     /** Cómo está el radioclub en este móvil. */
     static final String SIN_CUENTA = "SIN_CUENTA", SIN_RADIOCLUB = "SIN_RADIOCLUB", QUITADO = "QUITADO",
@@ -133,6 +133,12 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             String pub = m.containsKey("pub") ? m.get("pub") : "";
             SQLiteDatabase db = getWritableDatabase();
             if (!pub.equals(conf("pub"))) { borrarTodo(); }   // otro radioclub: se empieza de cero
+            // Ahora también se lee el logo: los archivos se vuelven a leer una vez desde el principio (gana lo más nuevo, no se duplica nada)
+            if (!"2".equals(conf("lectura"))) {
+                db.delete("leido", null, null);
+                ponerConf(db, "lectura", "2");
+                apuntar("Se vuelve a leer todo desde el principio (ahora también el logo)");
+            }
             db.beginTransaction();
             try {
                 ponerConf(db, "pub", pub);
@@ -394,7 +400,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         cv.put(col, l.clave);
         cv.put("f", l.f);
         if (tabla.equals("rc")) {
-            if (l.borrar) return false;
+            if (l.borrar) { db.delete("rc", "k = ?", new String[]{l.clave}); return true; }   // p. ej. han quitado el logo
             cv.put("d", l.datos);
         } else if (tabla.equals("act")) {
             cv.put("del", l.borrar ? 1 : 0);
@@ -478,6 +484,33 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             }
         }
         return l;
+    }
+
+    /** Los datos del radioclub que pone el PC Radioclub (RADIOCLUB_NOMBRE, RADIOCLUB_IND_HF, …). */
+    SortedMap<String, String> datosRc() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT d FROM rc WHERE k = 'RC'", null)) {
+            if (c.moveToFirst()) return LineasRc.decodificar(c.getString(0));
+        } catch (Exception ignored) { }
+        return new java.util.TreeMap<>();
+    }
+
+    /** El logo del radioclub (o null si no tiene). */
+    android.graphics.Bitmap logo() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT d FROM rc WHERE k = 'LOGO'", null)) {
+            if (!c.moveToFirst()) return null;
+            String png = LineasRc.decodificar(c.getString(0)).get("png");
+            if (png == null || png.isEmpty()) return null;
+            byte[] b = Base64.decode(png, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+            return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    int numActividades() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM act WHERE del = 0", null)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
     }
 
     String nombreActividad(String uuid) {
