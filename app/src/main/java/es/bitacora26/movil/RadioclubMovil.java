@@ -30,7 +30,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     /** Igual que en el PC (Radioclub.java, CARPETA_SYNC). */
     static final String CARPETA_SYNC = "Bitacora 26 - radioclub";
-    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO", "SOCIO", "HOLA"));
+    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO", "SOCIO", "HOLA", "CUOTA"));
 
     /** Cómo está el radioclub en este móvil. */
     static final String SIN_CUENTA = "SIN_CUENTA", SIN_RADIOCLUB = "SIN_RADIOCLUB", QUITADO = "QUITADO",
@@ -56,7 +56,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     synchronized String informe() { return registro.toString(); }
 
     RadioclubMovil(Context c, Nube nube) {
-        super(c, "radioclub.db", null, 2);
+        super(c, "radioclub.db", null, 3);
         this.nube = nube;
     }
 
@@ -77,12 +77,17 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             crearTablas2(db);
             db.delete("leido", null, null);   // se vuelve a leer todo una vez, para traer los socios (no se duplica nada)
         }
+        if (antes < 3) {
+            crearTablas2(db);
+            db.delete("leido", null, null);   // y otra vez para traer las cuotas
+        }
     }
 
     /** Versión 2: socios y ordenadores que se han presentado (HOLA). */
     private static void crearTablas2(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE IF NOT EXISTS socio (uuid TEXT PRIMARY KEY, f INTEGER, del INTEGER, num TEXT, hf TEXT, cb TEXT, nom TEXT, qth TEXT, cta TEXT, dev TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS hola (k TEXT PRIMARY KEY, f INTEGER, dev TEXT, op TEXT, soc TEXT, eq TEXT)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS cuota (k TEXT PRIMARY KEY, f INTEGER, del INTEGER, socio TEXT, anio INTEGER, fecha TEXT)");
     }
 
     // ------------------------------------------------------------------ configuración
@@ -184,7 +189,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     private void borrarTodo() {
         SQLiteDatabase db = getWritableDatabase();
-        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola"}) db.delete(t, null, null);
+        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota"}) db.delete(t, null, null);
         // La llave del móvil para el radioclub se guarda (es del aparato, no del radioclub)
         db.delete("conf", "k NOT IN ('llaveSemilla', 'llaveApuntada')", null);
     }
@@ -400,8 +405,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     }
 
     private boolean aplicarLinea(SQLiteDatabase db, LineasRc.Linea l) {
-        String tabla = l.tipo.equals("QSO") ? "qso" : l.tipo.equals("ACT") ? "act" : l.tipo.equals("SOCIO") ? "socio" : l.tipo.equals("HOLA") ? "hola" : "rc";
-        String col = tabla.equals("rc") || tabla.equals("hola") ? "k" : "uuid";
+        String tabla = l.tipo.equals("QSO") ? "qso" : l.tipo.equals("ACT") ? "act" : l.tipo.equals("SOCIO") ? "socio" : l.tipo.equals("HOLA") ? "hola" : l.tipo.equals("CUOTA") ? "cuota" : "rc";
+        String col = tabla.equals("rc") || tabla.equals("hola") || tabla.equals("cuota") ? "k" : "uuid";
         long fGuardada = 0;
         try (Cursor c = db.rawQuery("SELECT f FROM " + tabla + " WHERE " + col + " = ?", new String[]{l.clave})) {
             if (c.moveToFirst()) fGuardada = c.getLong(0);
@@ -419,6 +424,15 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             if (l.borrar) return false;
             cv.put("dev", l.dev);
             for (String k : new String[]{"op", "soc", "eq"}) cv.put(k, v(x, k).toUpperCase(java.util.Locale.ROOT));
+        } else if (tabla.equals("cuota")) {
+            int k = l.clave.lastIndexOf('/');
+            if (k <= 0) return false;
+            int anio;
+            try { anio = Integer.parseInt(l.clave.substring(k + 1)); } catch (Exception e) { return false; }
+            cv.put("del", l.borrar ? 1 : 0);
+            cv.put("socio", l.clave.substring(0, k));
+            cv.put("anio", anio);
+            cv.put("fecha", v(x, "fecha"));
         } else if (tabla.equals("socio")) {
             cv.put("del", l.borrar ? 1 : 0);
             cv.put("dev", l.dev);
@@ -637,6 +651,15 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             return na != nb ? Integer.compare(na, nb) : a.ind().compareTo(b.ind());
         });
         return l;
+    }
+
+    /** Cuotas pagadas de un año: uuid del socio → fecha de pago. */
+    java.util.Map<String, String> cuotas(int anio) {
+        java.util.Map<String, String> r = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT socio, fecha FROM cuota WHERE del = 0 AND anio = ?", new String[]{String.valueOf(anio)})) {
+            while (c.moveToNext()) r.put(c.getString(0), c.getString(1));
+        }
+        return r;
     }
 
     /** Número para un socio nuevo: el siguiente al más alto. */

@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.25";
+    static final String VERSION = "0.26";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2030,6 +2030,7 @@ public class MainActivity extends Activity {
         if ("DATOS".equals(vista)) { datosRadioclub(); return; }
         if ("SOCIOS".equals(vista)) { sociosRadioclub(); return; }
         if ("PERMISOS".equals(vista)) { permisosRadioclub(); return; }
+        if ("CUOTAS".equals(vista)) { cuotasRadioclub(); return; }
         if ("CONEXION".equals(vista)) {
             contenido.addView(titulo("Cómo se conecta"));
             LinearLayout t = tarjeta();
@@ -2141,7 +2142,8 @@ public class MainActivity extends Activity {
         entradaRc("Actividades del radioclub", na + (na == 1 ? " actividad" : " actividades") + " · sus contactos", "ACT");
         int ns = radioclub.socios(null).size();
         entradaRc("Socios", ns + (ns == 1 ? " socio" : " socios") + " · ficha, alta y baja", "SOCIOS");
-        entradaRc("Cuotas", "Llega en la siguiente versión", null);
+        int anioHoy = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        entradaRc("Cuotas", radioclub.cuotas(anioHoy).size() + " de " + ns + " pagadas en " + anioHoy, "CUOTAS");
         entradaRc("Permisos", "Papel de cada socio y qué puede hacer cada papel", "PERMISOS");
         LinearLayout fila = new LinearLayout(this);
         fila.setOrientation(LinearLayout.HORIZONTAL);
@@ -2190,8 +2192,7 @@ public class MainActivity extends Activity {
             r.setCircular(true);
             iv.setImageDrawable(r);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            iv.setBackground(fondo(TARJETA, NARANJA, tam / 2));
-            iv.setPadding(dp(2), dp(2), dp(2), dp(2));
+
             iv.setContentDescription("Logo del radioclub");
             return iv;
         }
@@ -2331,6 +2332,123 @@ public class MainActivity extends Activity {
                 if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
             });
         }, "EscribirRc").start();
+    }
+
+    private int anioCuotas = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+    private String filtroCuotas = "TODAS";
+
+    /** Cuotas: año, filtro, «N de M pagadas», marcar o quitar el pago (permiso «Cuotas»); sin permiso, solo la tuya. */
+    private void cuotasRadioclub() {
+        contenido.addView(titulo("Cuotas"));
+        boolean puedo = radioclub.tengoPermiso("CUOTAS");
+        // Año
+        LinearLayout fa = new LinearLayout(this);
+        fa.setOrientation(LinearLayout.HORIZONTAL);
+        fa.setGravity(Gravity.CENTER_VERTICAL);
+        Button menos = boton("‹", CAMPO, TEXTO), mas = boton("›", CAMPO, TEXTO);
+        menos.setOnClickListener(x -> { anioCuotas--; mostrar("RADIOCLUB"); });
+        mas.setOnClickListener(x -> { anioCuotas++; mostrar("RADIOCLUB"); });
+        TextView ta = texto("Año " + anioCuotas, 18, TEXTO, true);
+        ta.setGravity(Gravity.CENTER);
+        fa.addView(menos, new LinearLayout.LayoutParams(dp(56), dp(46)));
+        fa.addView(ta, new LinearLayout.LayoutParams(0, -2, 1));
+        fa.addView(mas, new LinearLayout.LayoutParams(dp(56), dp(46)));
+        contenido.addView(fa, separado(6));
+
+        List<RadioclubMovil.Socio> socios = radioclub.socios(null);
+        java.util.Map<String, String> pagadas = radioclub.cuotas(anioCuotas);
+        if (!puedo) {
+            // Sin permiso: solo la cuota propia
+            String yo = nube.cuenta().toUpperCase(Locale.ROOT).replaceAll("-\\d+$", "");
+            RadioclubMovil.Socio mio = null;
+            for (RadioclubMovil.Socio so : socios) if (yo.equals(so.hf) || yo.equals(so.cb) || yo.equals(so.cta.replaceAll("-\\d+$", ""))) mio = so;
+            LinearLayout t = tarjeta();
+            if (mio == null) t.addView(texto("No te encuentro en la lista de socios del radioclub.", 14, GRIS, false));
+            else {
+                String fp = pagadas.get(mio.uuid);
+                t.addView(texto("Tu cuota de " + anioCuotas, 15, TEXTO, true));
+                t.addView(texto(fp == null ? "Sin pagar" : "Pagada" + (fp.isEmpty() ? "" : " el " + fp), 16, fp == null ? ROJO : VERDE_RC, true));
+            }
+            contenido.addView(t, separado(10));
+            contenido.addView(texto("Ver y marcar las cuotas de los demás pide el permiso «Cuotas».", 12, GRIS, false), separado(8));
+            return;
+        }
+        int pag = 0;
+        for (RadioclubMovil.Socio so : socios) if (pagadas.containsKey(so.uuid)) pag++;
+        contenido.addView(texto(pag + " de " + socios.size() + " pagadas", 16, NARANJA, true), separado(8));
+        // Filtro
+        LinearLayout ff = new LinearLayout(this);
+        ff.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] fl : new String[][]{{"TODAS", "Todas"}, {"PAGADAS", "Pagadas"}, {"SIN", "Sin pagar"}}) {
+            Button b = ficha(fl[1], fl[0].equals(filtroCuotas));
+            b.setOnClickListener(x -> { filtroCuotas = fl[0]; mostrar("RADIOCLUB"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+            p.rightMargin = dp(6);
+            ff.addView(b, p);
+        }
+        contenido.addView(ff, separado(8));
+        Button exp = boton("Exportar y compartir", CAMPO, TEXTO);
+        exp.setTextSize(14);
+        exp.setOnClickListener(x -> compartirCuotas(socios, pagadas));
+        contenido.addView(exp, separado(8));
+        for (RadioclubMovil.Socio so : socios) {
+            String fp = pagadas.get(so.uuid);
+            if ("PAGADAS".equals(filtroCuotas) && fp == null) continue;
+            if ("SIN".equals(filtroCuotas) && fp != null) continue;
+            LinearLayout t = tarjeta();
+            t.setOrientation(LinearLayout.HORIZONTAL);
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout izq = new LinearLayout(this);
+            izq.setOrientation(LinearLayout.VERTICAL);
+            izq.addView(texto((so.num.isEmpty() ? "" : "Nº " + so.num + "  ") + so.ind(), 15, NARANJA, true));
+            if (!so.nom.isEmpty()) izq.addView(texto(so.nom, 12, GRIS, false));
+            t.addView(izq, new LinearLayout.LayoutParams(0, -2, 1));
+            t.addView(texto(fp == null ? "Sin pagar" : "✓ " + (fp.isEmpty() ? "Pagada" : fp), 14, fp == null ? ROJO : VERDE_RC, true));
+            t.setOnClickListener(x -> cambiarCuota(so, fp));
+            contenido.addView(t, separado(6));
+        }
+    }
+
+    private void cambiarCuota(RadioclubMovil.Socio so, String fechaPago) {
+        String clave = so.uuid + "/" + anioCuotas;
+        if (fechaPago == null) {
+            String hoy = new SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(new Date());
+            new AlertDialog.Builder(this).setTitle("Cuota " + anioCuotas)
+                    .setMessage("¿Marcar pagada la cuota de " + so.ind() + " (" + hoy + ")?")
+                    .setPositiveButton("Marcar pagada", (d, w) -> {
+                        java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+                        m.put("fecha", hoy);
+                        escribirRc("CUOTA", clave, m, false, "Cuota marcada como pagada");
+                    })
+                    .setNegativeButton("Cancelar", null).show();
+        } else {
+            new AlertDialog.Builder(this).setTitle("Cuota " + anioCuotas)
+                    .setMessage("La cuota de " + so.ind() + " está pagada" + (fechaPago.isEmpty() ? "" : " (" + fechaPago + ")") + ". ¿Quitar el pago?")
+                    .setPositiveButton("Quitar el pago", (d, w) -> {
+                        java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+                        m.put("fecha", fechaPago);
+                        escribirRc("CUOTA", clave, m, true, "Pago quitado");
+                    })
+                    .setNegativeButton("Cancelar", null).show();
+        }
+    }
+
+    /** La lista de cuotas del año, en texto, para mandarla por WhatsApp, correo… */
+    private void compartirCuotas(List<RadioclubMovil.Socio> socios, java.util.Map<String, String> pagadas) {
+        StringBuilder sb = new StringBuilder(radioclub.nombre() + " · Cuotas " + anioCuotas + "\n\n");
+        int pag = 0;
+        for (RadioclubMovil.Socio so : socios) {
+            String fp = pagadas.get(so.uuid);
+            if (fp != null) pag++;
+            sb.append(so.num.isEmpty() ? "" : so.num + ". ").append(so.ind()).append(so.nom.isEmpty() ? "" : " (" + so.nom + ")")
+                    .append(": ").append(fp == null ? "SIN PAGAR" : "PAGADA" + (fp.isEmpty() ? "" : " " + fp)).append('\n');
+        }
+        sb.append("\n").append(pag).append(" de ").append(socios.size()).append(" pagadas");
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_SUBJECT, "Cuotas " + anioCuotas);
+        i.putExtra(Intent.EXTRA_TEXT, sb.toString());
+        startActivity(Intent.createChooser(i, "Compartir las cuotas"));
     }
 
     /** Permisos: el papel de cada socio que ya ha entrado, los que aún no, y qué puede hacer cada papel. */
