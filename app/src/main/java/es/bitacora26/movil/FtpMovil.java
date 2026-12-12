@@ -110,6 +110,30 @@ final class FtpMovil implements AutoCloseable {
         }
     }
 
+    /** Va a la carpeta creando las que falten (solo para la carpeta de diplomas de una actividad, como el PC). */
+    void irACarpetaCreando(String ruta) throws Exception {
+        String r = ruta == null ? "" : ruta.trim().replace('\\', '/');
+        if (r.startsWith("/")) orden("CWD /");
+        for (String parte : r.split("/")) {
+            if (parte.trim().isEmpty()) continue;
+            if (orden("CWD " + parte) == 250) continue;
+            orden("MKD " + parte);
+            if (orden("CWD " + parte) != 250) throw new Exception("no se puede entrar ni crear la carpeta «" + parte + "» en el FTP (" + ultimaRespuesta + ")");
+        }
+    }
+
+    /** Sube un archivo entero (lo sustituye). Solo para los diplomas. */
+    void subir(String nombre, byte[] datos) throws Exception {
+        if (!transferirSubida("STOR " + nombre, datos)) throw new Exception("no se ha podido subir " + nombre + " al FTP (" + ultimaRespuesta + ")");
+    }
+
+    /** Baja un archivo entero (o null si no está). */
+    byte[] bajarEntero(String nombre) throws Exception {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        if (!transferir("RETR " + nombre, (b, n) -> o.write(b, 0, n))) return null;
+        return o.toByteArray();
+    }
+
     /** Archivos de la carpeta con su tamaño (nombre → bytes; -1 si no se sabe). */
     Map<String, Long> archivos() throws Exception {
         Map<String, Long> r = new LinkedHashMap<>();

@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.27";
+    static final String VERSION = "0.28";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2040,6 +2040,7 @@ public class MainActivity extends Activity {
         if ("PERMISOS".equals(vista)) { permisosRadioclub(); return; }
         if ("CUOTAS".equals(vista)) { cuotasRadioclub(); return; }
         if ("REGISTRO".equals(vista)) { registroRadioclub(); return; }
+        if ("DIPLOMAS".equals(vista)) { diplomasRadioclub(); return; }
         if ("CONEXION".equals(vista)) {
             contenido.addView(titulo("Cómo se conecta"));
             LinearLayout t = tarjeta();
@@ -2100,6 +2101,10 @@ public class MainActivity extends Activity {
             contenido.addView(fb, separado(4));
             LinearLayout fb2 = new LinearLayout(this);
             fb2.setOrientation(LinearLayout.HORIZONTAL);
+            Button dip = boton("Diplomas", NARANJA, OSCURO);
+            dip.setTextSize(13);
+            dip.setOnClickListener(x -> { rcVista = "DIPLOMAS"; dipAct = actSel; dipDiseno = null; dipEstado = ""; mostrar("RADIOCLUB"); });
+            contenido.addView(dip, separado(6));
             Button rk = boton("Ranking", CAMPO, TEXTO), ex = boton("Exportar y compartir", CAMPO, TEXTO);
             rk.setTextSize(13); ex.setTextSize(13);
             rk.setOnClickListener(x -> rankingRc(actSel));
@@ -2596,6 +2601,232 @@ public class MainActivity extends Activity {
         if (qs.isEmpty()) { Toast.makeText(this, "Esta actividad no tiene contactos", Toast.LENGTH_SHORT).show(); return; }
         String nombre = radioclub.nombreActividad(actUuid).replaceAll("[^A-Za-z0-9 _-]", "").trim();
         compartirAdi(qs, (nombre.isEmpty() ? "actividad" : nombre) + ".adi", radioclub.nombre() + " · " + radioclub.nombreActividad(actUuid), "Compartir la actividad");
+    }
+
+    // ------------------------------------------------------------------ diplomas del radioclub (solo generar)
+
+    private String dipAct = null, dipEstado = "", dipEnlace = null;
+    private DiplomaMovil dipDiseno = null;
+    private volatile boolean dipTrabajando = false;
+    private static boolean pdfboxListo = false;
+
+    private File carpetaDiplomas(String actUuid) {
+        File d = new File(getFilesDir(), "diplomas/" + RadioclubMovil.subcarpetaWeb(radioclub.nombreActividad(actUuid)));
+        d.mkdirs();
+        return d;
+    }
+
+    /** Diplomas de una actividad del radioclub: con el diseño que sube el PC, generar los PDF, compartirlos y el enlace del buscador. */
+    private void diplomasRadioclub() {
+        String act = dipAct;
+        contenido.addView(titulo("Diplomas"));
+        contenido.addView(texto(radioclub.nombreActividad(act), 16, NARANJA, true), separado(2));
+        if (!radioclub.diplomasEnFtp()) {
+            contenido.addView(texto("Este radioclub guarda los diplomas solo en Google Drive, y el móvil no puede usar Drive: los diplomas se hacen desde el PC.", 14, GRIS, false), separado(10));
+            return;
+        }
+        contenido.addView(texto("En el móvil los diplomas no se editan: se generan con el diseño que el PC sube al radioclub.", 12, GRIS, false), separado(4));
+        if (dipDiseno == null && dipEstado.isEmpty() && !dipTrabajando) cargarDisenoDiploma(act);
+        LinearLayout t = tarjeta();
+        if (dipDiseno != null) {
+            t.addView(texto("✓ Diseño del PC", 15, VERDE_RC, true));
+            t.addView(texto("Activación: " + dipDiseno.activacion, 13, GRIS, false));
+        } else {
+            t.addView(texto(dipTrabajando ? "Mirando el diseño del radioclub…" : dipEstado, 14, dipTrabajando ? GRIS : ROJO, false));
+        }
+        contenido.addView(t, separado(8));
+        if (dipDiseno != null) {
+            int n = radioclub.contactosParaDiploma(act, null).size();
+            Button todos = boton("Generar los diplomas (" + n + (n == 1 ? " indicativo)" : " indicativos)"), NARANJA, OSCURO);
+            todos.setEnabled(!dipTrabajando && n > 0);
+            todos.setOnClickListener(x -> generarDiplomas(act, null));
+            contenido.addView(todos, separado(8));
+            Button uno = boton("Generar el de un indicativo", CAMPO, TEXTO);
+            uno.setEnabled(!dipTrabajando);
+            uno.setOnClickListener(x -> {
+                EditText e = campo("Indicativo", false, 18);
+                e.setPadding(dp(18), dp(10), dp(18), dp(10));
+                new AlertDialog.Builder(this).setTitle("Diploma de un indicativo").setView(e)
+                        .setPositiveButton("Generar", (d, w) -> {
+                            String ind = e.getText().toString().trim().toUpperCase(Locale.ROOT);
+                            if (radioclub.contactosParaDiploma(act, ind).isEmpty()) { Toast.makeText(this, ind + " no tiene contactos en esta actividad", Toast.LENGTH_LONG).show(); return; }
+                            generarDiplomas(act, ind);
+                        })
+                        .setNegativeButton("Cancelar", null).show();
+            });
+            contenido.addView(uno, separado(6));
+        }
+        // Enlace del buscador de la web
+        LinearLayout tb = tarjeta();
+        tb.addView(texto("Buscador de diplomas de la web", 15, TEXTO, true));
+        if (dipEnlace == null) {
+            tb.addView(texto("Mirando…", 13, GRIS, false));
+            buscarEnlaceDiplomas(act);
+        } else if (dipEnlace.isEmpty() || dipEnlace.startsWith("!")) {
+            tb.addView(texto(dipEnlace.isEmpty() ? "Esta actividad aún no tiene buscador: se crea en el PC (Generador de Buscador de Diplomas)." : dipEnlace.substring(1), 13, GRIS, false));
+        } else {
+            TextView en = texto(dipEnlace, 14, AZUL, false);
+            en.setTextIsSelectable(true);
+            tb.addView(en);
+            LinearLayout fe = new LinearLayout(this);
+            fe.setOrientation(LinearLayout.HORIZONTAL);
+            Button copiar = boton("Copiar enlace", CAMPO, TEXTO), comp = boton("Compartir", CAMPO, TEXTO);
+            copiar.setTextSize(13); comp.setTextSize(13);
+            copiar.setOnClickListener(x -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Buscador de diplomas", dipEnlace));
+                Toast.makeText(this, "Enlace copiado", Toast.LENGTH_SHORT).show();
+            });
+            comp.setOnClickListener(x -> {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_TEXT, "Busca tu diploma de " + radioclub.nombreActividad(act) + ": " + dipEnlace);
+                startActivity(Intent.createChooser(i, "Compartir el buscador"));
+            });
+            LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(44), 1);
+            p1.rightMargin = dp(6);
+            fe.addView(copiar, p1);
+            fe.addView(comp, new LinearLayout.LayoutParams(0, dp(44), 1));
+            tb.addView(fe, separado(6));
+        }
+        contenido.addView(tb, separado(10));
+        // Los PDF ya generados en este móvil
+        File[] pdfs = carpetaDiplomas(act).listFiles((d, nn) -> nn.toLowerCase(Locale.ROOT).endsWith(".pdf"));
+        if (pdfs != null && pdfs.length > 0) {
+            java.util.Arrays.sort(pdfs, (a, b) -> a.getName().compareTo(b.getName()));
+            contenido.addView(texto("Diplomas generados en este móvil (" + pdfs.length + ")", 15, TEXTO, true), separado(12));
+            for (File f : pdfs) {
+                LinearLayout fila = tarjeta();
+                fila.addView(texto(f.getName().replaceAll("\\.pdf$", ""), 14, NARANJA, true));
+                fila.addView(texto("Toca para compartir (WhatsApp, correo…)", 12, GRIS, false));
+                fila.setOnClickListener(x -> compartirPdf(f));
+                contenido.addView(fila, separado(6));
+            }
+        }
+    }
+
+    private void cargarDisenoDiploma(String act) {
+        dipTrabajando = true;
+        new Thread(() -> {
+            String estado = "";
+            DiplomaMovil dis = null;
+            try {
+                String sub = "diseno_" + act;
+                byte[] cfg = radioclub.leerArchivoDiploma(sub, "diseno.cfg");
+                if (cfg == null) estado = "Esta actividad aún no tiene diseño en el radioclub: en el PC, en el generador de diplomas de la actividad, pulsa «Subir configuración al radioclub».";
+                else {
+                    String txt = new String(cfg, StandardCharsets.UTF_8);
+                    String nombreFondo = txt.split("\n", 2)[0].trim();
+                    byte[] fondo = radioclub.leerArchivoDiploma(sub, nombreFondo);
+                    if (fondo == null) estado = "Falta la imagen de fondo del diploma en el radioclub: vuelve a subir la configuración desde el PC.";
+                    else {
+                        byte[] letras = radioclub.leerArchivoDiploma(sub, "letras.pdf");
+                        dis = new DiplomaMovil(txt, fondo, letras, radioclub.nombreActividad(act));
+                    }
+                }
+            } catch (Exception e) {
+                estado = "No se ha podido leer el diseño: " + e.getMessage();
+            }
+            DiplomaMovil fin = dis;
+            String est = estado;
+            ui.post(() -> {
+                dipTrabajando = false;
+                if (!act.equals(dipAct)) return;
+                dipDiseno = fin;
+                dipEstado = est.isEmpty() && fin == null ? "No hay diseño" : est;
+                if ("RADIOCLUB".equals(pantalla) && "DIPLOMAS".equals(rcVista)) mostrar("RADIOCLUB");
+            });
+        }, "DisenoDiploma").start();
+    }
+
+    private void buscarEnlaceDiplomas(String act) {
+        dipEnlace = null;
+        new Thread(() -> {
+            String r;
+            try { r = radioclub.enlaceBuscador(act); } catch (Exception e) { r = "!No se ha podido mirar el buscador: " + e.getMessage(); }
+            String fin = r;
+            ui.post(() -> {
+                if (!act.equals(dipAct)) return;
+                dipEnlace = fin;
+                if ("RADIOCLUB".equals(pantalla) && "DIPLOMAS".equals(rcVista)) mostrar("RADIOCLUB");
+            });
+        }, "Buscador").start();
+    }
+
+    /** Genera los diplomas (todos o el de un indicativo), los deja en el móvil y los sube a la carpeta de diplomas del radioclub. */
+    private void generarDiplomas(String act, String soloIndicativo) {
+        DiplomaMovil dis = dipDiseno;
+        if (dis == null) return;
+        dipTrabajando = true;
+        mostrar("RADIOCLUB");
+        Toast.makeText(this, "Generando diplomas…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int hechos = 0, subidos = 0;
+            String error = null, errorSubir = null;
+            File ultimo = null;
+            try {
+                if (!pdfboxListo) { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(getApplicationContext()); pdfboxListo = true; }
+                File carpeta = carpetaDiplomas(act);
+                String sub = RadioclubMovil.subcarpetaWeb(radioclub.nombreActividad(act));
+                for (RadioclubMovil.Contacto c : radioclub.contactosParaDiploma(act, soloIndicativo)) {
+                    File f = dis.generar(RadioclubMovil.qsoParaDiploma(c), carpeta);
+                    ultimo = f;
+                    hechos++;
+                    try {
+                        radioclub.subirArchivoDiploma(sub, f.getName(), leerArchivo(f));
+                        subidos++;
+                    } catch (Exception e) { errorSubir = e.getMessage(); }
+                }
+            } catch (Throwable e) {
+                error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            int h = hechos, s = subidos;
+            String err = error, errS = errorSubir;
+            File unico = soloIndicativo != null ? ultimo : null;
+            ui.post(() -> {
+                dipTrabajando = false;
+                StringBuilder m = new StringBuilder();
+                m.append(h).append(h == 1 ? " diploma generado" : " diplomas generados").append(" y ").append(s).append(" subidos a la carpeta de diplomas del radioclub.");
+                if (err != null) m.append("\n\nSe ha parado por un error: ").append(err);
+                if (errS != null) m.append("\n\nNo se han podido subir todos: ").append(errS);
+                List<String> letrasF = new ArrayList<>(), imgs = new ArrayList<>();
+                for (String a : dis.avisos) { if (a.startsWith("letra ")) letrasF.add(a.substring(6)); else imgs.add(a.substring(7)); }
+                if (!letrasF.isEmpty()) m.append("\n\nLas letras ").append(String.join(", ", letrasF)).append(" no han llegado del PC: se ha usado Helvetica. En el PC, vuelve a pulsar «Subir configuración al radioclub».");
+                if (!imgs.isEmpty()) m.append("\n\nLas imágenes del diseño (").append(String.join(", ", imgs)).append(") se quedan en el PC y no salen en los diplomas del móvil.");
+                AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Diplomas").setMessage(m.toString()).setNegativeButton("Cerrar", null);
+                if (unico != null) b.setPositiveButton("Compartir", (d, w) -> compartirPdf(unico));
+                b.show();
+                if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+            });
+        }, "Diplomas").start();
+    }
+
+    private static byte[] leerArchivo(File f) throws Exception {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[65536];
+            int n;
+            while ((n = in.read(b)) > 0) o.write(b, 0, n);
+            return o.toByteArray();
+        }
+    }
+
+    private void compartirPdf(File f) {
+        try {
+            File dir = new File(getCacheDir(), "exportar");
+            dir.mkdirs();
+            File copia = new File(dir, f.getName());
+            try (FileOutputStream o = new FileOutputStream(copia)) { o.write(leerArchivo(f)); }
+            Uri uri = FileProvider.getUriForFile(this, "es.bitacora26.movil.archivos", copia);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("application/pdf");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.putExtra(Intent.EXTRA_SUBJECT, f.getName().replaceAll("\\.pdf$", ""));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, "Compartir el diploma"));
+        } catch (Exception e) {
+            Toast.makeText(this, "No se ha podido compartir: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private boolean registroTodo = false;

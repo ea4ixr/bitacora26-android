@@ -1077,6 +1077,135 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         return l;
     }
 
+    // ------------------------------------------------------------------ diplomas (solo generar; el diseño, en el PC)
+
+    /** ¿El radioclub guarda los diplomas en su FTP (o en el servidor)? Como Radioclub.dipEnFtp del PC. */
+    boolean diplomasEnFtp() {
+        String v = v(datosRc(), "RC_DIP_FTP");
+        SortedMap<String, String> inv = invitacionGuardada();
+        return inv != null && "FTP".equals(inv.get("tipo")) && !v(inv, "h").isEmpty() && (v.isEmpty() || "1".equals(v));
+    }
+
+    /** Carpeta de los diplomas de una actividad, como subcarpetaWeb del PC. */
+    static String subcarpetaWeb(String nombre) {
+        String n = nombre == null ? "" : nombre;
+        int i = n.lastIndexOf(" #");
+        if (i > 0) n = n.substring(0, i);
+        return n.replaceAll("^\\s*\\d+\\s*-\\s*", "").replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+    }
+
+    /** Lee un archivo de la carpeta de diplomas del radioclub (diplomas/<sub>/<nombre>), o null si no está. */
+    byte[] leerArchivoDiploma(String sub, String nombre) throws Exception {
+        SortedMap<String, String> inv = invitacionGuardada();
+        if (inv == null) throw new Exception("pulsa Actualizar en el radioclub");
+        if (esServidorPropio(inv.get("h"))) {
+            JSONObject q = new JSONObject();
+            q.put("club", conf("pub")); q.put("carpeta", carpetaSinSync(v(inv, "d"), "diplomas/" + sub)); q.put("nombre", nombre); q.put("desde", 0);
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            long tam = 1;
+            while (o.size() < tam) {
+                q.put("desde", o.size());
+                JSONObject r = nube.firmado(nube.cuenta(), "rc_bajar", q);
+                if (r.optInt("_codigo") == 404) return null;
+                if (r.optInt("_codigo") != 200) throw new Exception(Nube.error(r));
+                byte[] b = Base64.decode(r.optString("datos", ""), Base64.DEFAULT);
+                tam = r.optLong("tam", 0);
+                if (b.length == 0) break;
+                o.write(b);
+            }
+            return o.toByteArray();
+        }
+        int puerto = 21;
+        try { puerto = Integer.parseInt(v(inv, "p").trim()); } catch (Exception ignored) { }
+        try (FtpMovil f = new FtpMovil(v(inv, "h"), puerto, "1".equals(v(inv, "s")), huellas())) {
+            f.entrar(v(inv, "u"), v(inv, "c"));
+            try {
+                f.irACarpeta(v(inv, "d"));
+                f.irACarpeta("diplomas");
+                f.irACarpeta(sub);
+            } catch (Exception e) { return null; }
+            if (!f.archivos().containsKey(nombre)) return null;
+            return f.bajarEntero(nombre);
+        }
+    }
+
+    /** Sube un diploma a la carpeta de diplomas del radioclub (FTP o servidor), como guardarArchivoDiplomaRC del PC. */
+    void subirArchivoDiploma(String sub, String nombre, byte[] datos) throws Exception {
+        SortedMap<String, String> inv = invitacionGuardada();
+        if (inv == null) throw new Exception("pulsa Actualizar en el radioclub");
+        if (esServidorPropio(inv.get("h"))) {
+            JSONObject q = new JSONObject();
+            q.put("club", conf("pub")); q.put("carpeta", carpetaSinSync(v(inv, "d"), "diplomas/" + sub)); q.put("nombre", nombre);
+            q.put("datos", Base64.encodeToString(datos, Base64.NO_WRAP));
+            pedir("rc_subir", q);
+            return;
+        }
+        int puerto = 21;
+        try { puerto = Integer.parseInt(v(inv, "p").trim()); } catch (Exception ignored) { }
+        try (FtpMovil f = new FtpMovil(v(inv, "h"), puerto, "1".equals(v(inv, "s")), huellas())) {
+            f.entrar(v(inv, "u"), v(inv, "c"));
+            f.irACarpeta(v(inv, "d"));
+            f.irACarpetaCreando("diplomas/" + sub);
+            f.subir(nombre, datos);
+        }
+    }
+
+    /** Carpeta del radioclub + otra ruta (sin «Bitacora 26 - radioclub»), con las mismas reglas que carpeta(). */
+    private static String carpetaSinSync(String d, String mas) {
+        StringBuilder sb = new StringBuilder();
+        for (String ruta : new String[]{d, mas})
+            for (String parte : (ruta == null ? "" : ruta.trim().replace('\\', '/')).split("/")) {
+                if (parte.trim().isEmpty()) continue;
+                if (sb.length() > 0) sb.append('/');
+                sb.append(parte.trim());
+            }
+        return sb.toString();
+    }
+
+    /** El primer contacto de cada indicativo en una actividad (un diploma por indicativo, como el PC). */
+    List<Contacto> contactosParaDiploma(String actUuid, String soloIndicativo) {
+        List<Contacto> todos = contactos(null, actUuid, 100000);
+        java.util.Collections.reverse(todos);   // del más antiguo al más nuevo
+        Map<String, Contacto> primero = new java.util.LinkedHashMap<>();
+        for (Contacto c : todos) {
+            String ind = c.ind.trim().toUpperCase(java.util.Locale.ROOT);
+            if (ind.isEmpty() || primero.containsKey(ind)) continue;
+            if (soloIndicativo != null && !ind.equals(soloIndicativo.trim().toUpperCase(java.util.Locale.ROOT))) continue;
+            primero.put(ind, c);
+        }
+        return new ArrayList<>(primero.values());
+    }
+
+    /** Los datos de un contacto como los lee el generador del PC (los del ADI). */
+    static Map<String, String> qsoParaDiploma(Contacto c) {
+        Map<String, String> m = new java.util.HashMap<>();
+        m.put("CALL", c.ind);
+        String f = c.fecha == null ? "" : c.fecha.trim();
+        m.put("QSO_DATE", f.matches("\\d{2}/\\d{2}/\\d{4}") ? f.substring(6) + f.substring(3, 5) + f.substring(0, 2) : f.replace("-", ""));
+        m.put("TIME_ON", c.hora == null ? "" : c.hora.replace(":", ""));
+        m.put("BAND", c.banda); m.put("MODE", c.modo);
+        if (!c.rsts.isEmpty()) m.put("RST_SENT", c.rsts);
+        if (!c.rstr.isEmpty()) m.put("RST_RCVD", c.rstr);
+        m.put("QTH", c.qth); m.put("NAME", c.nom); m.put("FREQ", c.freq);
+        return m;
+    }
+
+    /** El enlace del buscador de diplomas de una actividad (el que ha creado el PC), o "" si no hay. */
+    String enlaceBuscador(String actUuid) throws Exception {
+        JSONObject d = new JSONObject();
+        d.put("club", conf("pub"));
+        JSONObject r = nube.firmado(nube.cuenta(), "rc_buscadores", d);
+        if (r.optInt("_codigo") != 200) throw new Exception(r.optInt("_codigo") == 400 ? "todavía no se puede consultar desde el móvil" : Nube.error(r));
+        String sub = subcarpetaWeb(nombreActividad(actUuid));
+        org.json.JSONArray l = r.optJSONArray("buscadores");
+        if (l != null) for (int i = 0; i < l.length(); i++) {
+            JSONObject b = l.optJSONObject(i);
+            if (b != null && (sub.equalsIgnoreCase(b.optString("sub")) || sub.equalsIgnoreCase(subcarpetaWeb(b.optString("actividad")))))
+                return "https://bitacora26.es/?c=" + b.optString("token");
+        }
+        return "";
+    }
+
     /** Cuotas pagadas de un año: uuid del socio → fecha de pago. */
     java.util.Map<String, String> cuotas(int anio) {
         java.util.Map<String, String> r = new java.util.HashMap<>();
