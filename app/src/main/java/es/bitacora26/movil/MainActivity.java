@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.28";
+    static final String VERSION = "0.29";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2722,6 +2722,10 @@ public class MainActivity extends Activity {
                     else {
                         byte[] letras = radioclub.leerArchivoDiploma(sub, "letras.pdf");
                         dis = new DiplomaMovil(txt, fondo, letras, radioclub.nombreActividad(act));
+                        for (String ni : dis.archivosImagenes()) {   // las imágenes del diseño (las sube el PC desde la 2.10)
+                            byte[] bi = radioclub.leerArchivoDiploma(sub, ni);
+                            if (bi != null) dis.imagenes.put(ni, bi);
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -2792,7 +2796,7 @@ public class MainActivity extends Activity {
                 List<String> letrasF = new ArrayList<>(), imgs = new ArrayList<>();
                 for (String a : dis.avisos) { if (a.startsWith("letra ")) letrasF.add(a.substring(6)); else imgs.add(a.substring(7)); }
                 if (!letrasF.isEmpty()) m.append("\n\nLas letras ").append(String.join(", ", letrasF)).append(" no han llegado del PC: se ha usado Helvetica. En el PC, vuelve a pulsar «Subir configuración al radioclub».");
-                if (!imgs.isEmpty()) m.append("\n\nLas imágenes del diseño (").append(String.join(", ", imgs)).append(") se quedan en el PC y no salen en los diplomas del móvil.");
+                if (!imgs.isEmpty()) m.append("\n\nLas imágenes del diseño (").append(String.join(", ", imgs)).append(") no han llegado del PC y no salen: en el PC (versión 2.10 o más nueva), vuelve a pulsar «Subir configuración al radioclub».");
                 AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Diplomas").setMessage(m.toString()).setNegativeButton("Cerrar", null);
                 if (unico != null) b.setPositiveButton("Compartir", (d, w) -> compartirPdf(unico));
                 b.show();

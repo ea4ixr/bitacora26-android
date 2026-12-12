@@ -48,6 +48,8 @@ final class DiplomaMovil {
     private boolean colAuto, horaLocal;
     final String activacion, nombreFondo;
     private final byte[] fondo, letras;
+    /** Imágenes del diseño que ha subido el PC: «img_<id>.<ext>» → contenido. */
+    final Map<String, byte[]> imagenes = new HashMap<>();
     /** Avisos (letras o imágenes que no están): se enseñan al terminar. */
     final List<String> avisos = new ArrayList<>();
 
@@ -101,6 +103,18 @@ final class DiplomaMovil {
 
     private static int num(String v, int def) {
         try { return v == null || v.trim().isEmpty() ? def : Integer.parseInt(v.trim()); } catch (Exception e) { return def; }
+    }
+
+    /** Los nombres de archivo de las imágenes del diseño (como las sube el PC 2.10: «img_<id>.<ext>»). */
+    List<String> archivosImagenes() {
+        List<String> r = new ArrayList<>();
+        for (Campo c : campos.values()) if ("IMAGEN".equals(c.tipo) && c.visible && !c.imagen.isEmpty()) r.add(archivoImagen(c));
+        return r;
+    }
+
+    private static String archivoImagen(Campo c) {
+        String n = new File(c.imagen.replace('\\', '/')).getName().toLowerCase(java.util.Locale.ROOT);
+        return "img_" + c.id + (n.contains(".") ? n.substring(n.lastIndexOf('.')) : ".png");
     }
 
     /** Nombre del archivo como el PC: «INDICATIVO - ACTIVACIÓN.pdf». */
@@ -188,9 +202,14 @@ final class DiplomaMovil {
                                 "BAND".equals(c.dato) ? colorBanda(t.get("BAND")) : "MODE".equals(c.dato) ? colorModo(t.get("MODE")) : null, fuentes, docLetras); break;
                         case "RECUADRO": escribir(s, c, "", ix, iy, imgH, escala, null, fuentes, docLetras); break;
                         case "IMAGEN":
-                            String nom = new File(c.imagen.replace('\\', '/')).getName();
-                            if (!avisos.contains("imagen " + nom)) avisos.add("imagen " + nom);
-                            break;   // las imágenes del diseño (logo, firma…) se quedan en el PC: no viajan al radioclub
+                            byte[] b = imagenes.get(archivoImagen(c));
+                            if (b == null) {
+                                String nom = new File(c.imagen.replace('\\', '/')).getName();
+                                if (!avisos.contains("imagen " + nom)) avisos.add("imagen " + nom);
+                            } else {
+                                dibujarImagen(doc, s, c, b, ix, iy, imgH, escala);
+                            }
+                            break;
                         default: escribir(s, c, t.get(id), ix, iy, imgH, escala,
                                 "BAND".equals(id) ? colorBanda(t.get("BAND")) : "MODE".equals(id) ? colorModo(t.get("MODE")) : null, fuentes, docLetras);
                     }
@@ -201,6 +220,36 @@ final class DiplomaMovil {
             if (docLetras != null) docLetras.close();
         }
         return destino;
+    }
+
+    /** Lo mismo que dibujarImagenPDF del PC: la imagen en su caja, con opacidad, sombra y esquinas. */
+    private static void dibujarImagen(PDDocument doc, PDPageContentStream s, Campo c, byte[] datos, float imgX, float imgY, float imgAltoPx, float escala) throws Exception {
+        float w = c.w * escala, h = c.h * escala;
+        float x = imgX + c.x * escala;
+        float y = imgY + (imgAltoPx - c.y) * escala - h;
+        float opac = c.op / 100f;
+        float rr = Math.min(c.rad * escala, Math.min(w, h) / 2f);
+        PDImageXObject im;
+        String n = c.imagen.toLowerCase(java.util.Locale.ROOT);
+        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) im = JPEGFactory.createFromByteArray(doc, datos);
+        else {
+            Bitmap bm = BitmapFactory.decodeByteArray(datos, 0, datos.length);
+            if (bm == null) return;
+            im = LosslessFactory.createFromImage(doc, bm);
+        }
+        s.saveGraphicsState();
+        if (c.sombra) {
+            float d = Math.max(1f, Math.min(w, h) * 0.04f);
+            s.setGraphicsStateParameters(alfa(0.35f * opac));
+            s.setNonStrokingColor(0f, 0f, 0f);
+            rectangulo(s, x + d, y - d, w, h, rr);
+            s.fill();
+        }
+        s.setGraphicsStateParameters(alfa(opac));
+        rectangulo(s, x, y, w, h, rr);
+        s.clip();
+        s.drawImage(im, x, y, w, h);
+        s.restoreGraphicsState();
     }
 
     private PDFont fuente(String familia, String estilo, Map<String, PDFont> cache, PDDocument docLetras) throws Exception {
