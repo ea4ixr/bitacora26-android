@@ -352,6 +352,13 @@ final class Db extends SQLiteOpenHelper {
         }
     }
 
+    /** Numeral de la actividad del móvil con ese identificador (0 si no está). */
+    int numeralDeUuid(String uuid) {
+        try (android.database.Cursor c = getReadableDatabase().rawQuery("SELECT numeral FROM actividades WHERE uuid = ?", new String[]{uuid})) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
     String uuidActividad(int numeral) {
         if (numeral <= 0) return "";
         try (Cursor c = getReadableDatabase().rawQuery("SELECT uuid FROM actividades WHERE numeral = ?", new String[]{String.valueOf(numeral)})) {

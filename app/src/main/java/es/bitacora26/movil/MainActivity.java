@@ -768,6 +768,13 @@ public class MainActivity extends Activity {
             if (nomAct != null) { q.actividadNumeral = act; q.actividad = nomAct; }
             String uuid = db.guardar(q);
             String op = operador();
+            if (q.actividadNumeral > 0 && RadioclubMovil.LISTO.equals(radioclub.estado())) {
+                String actUuid = db.uuidActividad(q.actividadNumeral);
+                if (radioclub.esActividadDelClub(actUuid)) new Thread(() -> {
+                    String r = radioclub.apuntarContacto(q, uuid, actUuid);
+                    if (!r.isEmpty()) ui.post(() -> Toast.makeText(this, "No ha llegado al LOG Radioclub: " + r + ". Llegará cuando lo sincronice el PC.", Toast.LENGTH_LONG).show());
+                }, "QsoRc").start();
+            }
             hiloServicios.execute(() -> {
                 // Primero a los servicios online (con las cuentas del PC); luego a la cola del PC diciendo a cuáles ya ha ido
                 String[] subida = servicios.subir(q, prefs.getString("miLocator", "").isEmpty() ? prefs.getString("gridCuenta", "") : prefs.getString("miLocator", ""));
@@ -2047,6 +2054,10 @@ public class MainActivity extends Activity {
 
         if ("ACT".equals(vista) && rcAct == null) {
             List<RadioclubMovil.Actividad> acts = radioclub.actividades();
+            Button nueva = boton("+ Nueva actividad", NARANJA, OSCURO);
+            nueva.setTextSize(15);
+            nueva.setOnClickListener(x -> nuevaActividadRc());
+            contenido.addView(nueva, separado(6));
             if (acts.isEmpty()) contenido.addView(texto("El radioclub no tiene actividades todavía.", 14, GRIS, false), separado(10));
             for (int i = 0; i < acts.size(); i++) {
                 RadioclubMovil.Actividad a = acts.get(i);
@@ -2071,6 +2082,33 @@ public class MainActivity extends Activity {
             t.setOnClickListener(x -> { rcAct = null; mostrar("RADIOCLUB"); });
             contenido.addView(t, separado(4));
             contenido.addView(texto(radioclub.nombreActividad(rcAct) + ": " + radioclub.numContactos(rcAct) + " contactos", 16, TEXTO, true), separado(10));
+            String actSel = rcAct;
+            LinearLayout fb = new LinearLayout(this);
+            fb.setOrientation(LinearLayout.HORIZONTAL);
+            Button apuntar = boton("Apuntar en esta actividad", NARANJA, OSCURO);
+            apuntar.setTextSize(13);
+            apuntar.setOnClickListener(x -> {
+                int num = db.numeralDeUuid(actSel);
+                if (num <= 0) {
+                    Toast.makeText(this, "Esta actividad aún no está en tu móvil: en el PC, en las actividades del radioclub, actívala para ti y sincroniza el móvil.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                prefs.edit().putInt("actividad", num).apply();
+                mostrar("CONTACTO");
+            });
+            fb.addView(apuntar, new LinearLayout.LayoutParams(0, dp(48), 1));
+            contenido.addView(fb, separado(4));
+            LinearLayout fb2 = new LinearLayout(this);
+            fb2.setOrientation(LinearLayout.HORIZONTAL);
+            Button rk = boton("Ranking", CAMPO, TEXTO), ex = boton("Exportar y compartir", CAMPO, TEXTO);
+            rk.setTextSize(13); ex.setTextSize(13);
+            rk.setOnClickListener(x -> rankingRc(actSel));
+            ex.setOnClickListener(x -> exportarActividadRc(actSel));
+            LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(46), 1);
+            p1.rightMargin = dp(6);
+            fb2.addView(rk, p1);
+            fb2.addView(ex, new LinearLayout.LayoutParams(0, dp(46), 1));
+            contenido.addView(fb2, separado(6));
         }
         LinearLayout fila = new LinearLayout(this);
         fila.setOrientation(LinearLayout.HORIZONTAL);
@@ -2362,6 +2400,22 @@ public class MainActivity extends Activity {
             f.addView(e[i], separado(2));
         }
         if (so != null) f.addView(texto(so.haEntrado ? "Ya ha entrado en la aplicación." : "Aún no ha entrado en la aplicación.", 12, GRIS, false), separado(8));
+        if (so != null) {
+            boolean exp = radioclub.expulsado(so);
+            if (exp) f.addView(texto("EXPULSADO: nadie acepta sus cambios.", 13, ROJO, true), separado(4));
+            if (radioclub.tengoPermiso("EXPULSAR") && so.haEntrado) {
+                TextView te = texto(exp ? "Readmitir" : "Expulsar…", 15, exp ? AZUL : ROJO, true);
+                te.setPadding(0, dp(10), 0, dp(4));
+                te.setOnClickListener(x -> expulsarSocio(so, !exp));
+                f.addView(te);
+            }
+            if (radioclub.tengoPermiso("CLAVETEMP") && !so.ind().isEmpty()) {
+                TextView tc = texto("Contraseña temporal…", 15, AZUL, true);
+                tc.setPadding(0, dp(10), 0, dp(4));
+                tc.setOnClickListener(x -> claveTemporal(so));
+                f.addView(tc);
+            }
+        }
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(so == null ? "Alta de socio" : "Ficha del socio").setView(f);
         if (!puedo) {
             b.setPositiveButton("Cerrar", null).show();
@@ -2392,6 +2446,54 @@ public class MainActivity extends Activity {
         b.show();
     }
 
+    private void expulsarSocio(RadioclubMovil.Socio so, boolean expulsar) {
+        Runnable hacer = () -> {
+            Toast.makeText(this, expulsar ? "Expulsando…" : "Readmitiendo…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String r = radioclub.expulsar(so, expulsar);
+                ui.post(() -> {
+                    Toast.makeText(this, r.isEmpty() ? (expulsar ? so.ind() + " expulsado" : so.ind() + " readmitido") + ". Los PC del radioclub lo verán en su próxima sincronización."
+                            : "No se ha podido: " + r, Toast.LENGTH_LONG).show();
+                    if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+                });
+            }, "Expulsar").start();
+        };
+        if (!expulsar) { hacer.run(); return; }
+        new AlertDialog.Builder(this).setTitle("Expulsar")
+                .setMessage("¿Expulsar a " + so.ind() + " (" + radioclub.aparatosDe(so).size() + " aparatos)?\n\nDesde ahora nadie aceptará sus cambios. Lo que ya hizo se queda.\n"
+                        + "Si lo hacéis por seguridad, cambiad también la contraseña del FTP y pasad una clave nueva.")
+                .setPositiveButton("Expulsar", (d, w) -> hacer.run())
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    private void claveTemporal(RadioclubMovil.Socio so) {
+        new AlertDialog.Builder(this).setTitle("Contraseña temporal")
+                .setMessage("¿Poner una contraseña temporal a " + so.ind() + "? Es para cuando ha olvidado la suya: al entrar con ella tendrá que poner una nueva. Solo vale una vez.")
+                .setPositiveButton("Poner", (d, w) -> new Thread(() -> {
+                    String t, err = null;
+                    try { t = radioclub.claveTemporal(so.ind()); } catch (Exception e) { t = null; err = e.getMessage(); }
+                    String clave = t, error = err;
+                    ui.post(() -> {
+                        if (clave == null) { Toast.makeText(this, "No se ha podido: " + error, Toast.LENGTH_LONG).show(); return; }
+                        TextView tv = texto(clave, 26, NARANJA, true);
+                        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        tv.setTextIsSelectable(true);
+                        tv.setGravity(Gravity.CENTER);
+                        tv.setPadding(dp(16), dp(16), dp(16), dp(8));
+                        new AlertDialog.Builder(this).setTitle("Contraseña temporal de " + so.ind()).setView(tv)
+                                .setMessage("Dásela a " + so.ind() + ". Le llegará a su ordenador al sincronizar.")
+                                .setPositiveButton("Compartir", (d2, w2) -> {
+                                    Intent i = new Intent(Intent.ACTION_SEND);
+                                    i.setType("text/plain");
+                                    i.putExtra(Intent.EXTRA_TEXT, "Contraseña temporal de Bitácora 26 para " + so.ind() + ": " + clave + "\nAl entrar tendrás que poner una nueva. Solo vale una vez.");
+                                    startActivity(Intent.createChooser(i, "Compartir"));
+                                })
+                                .setNegativeButton("Cerrar", null).show();
+                    });
+                }, "ClaveTemp").start())
+                .setNegativeButton("Cancelar", null).show();
+    }
+
     /** Escribe un cambio en el radioclub en un hilo aparte y avisa de cómo ha ido. */
     private void escribirRc(String tipo, String clave, java.util.SortedMap<String, String> datos, boolean borrar, String hecho) {
         Toast.makeText(this, "Guardando en el radioclub…", Toast.LENGTH_SHORT).show();
@@ -2402,6 +2504,98 @@ public class MainActivity extends Activity {
                 if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
             });
         }, "EscribirRc").start();
+    }
+
+    /** Nueva actividad del radioclub (Simple o Puntos). La tabla de puntos se pone en el PC. */
+    private void nuevaActividadRc() {
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        f.setPadding(dp(18), dp(8), dp(18), 0);
+        f.addView(texto("Nombre", 12, GRIS, false));
+        EditText nom = campo("", false, 16);
+        f.addView(nom, separado(2));
+        android.widget.RadioGroup tipo = new android.widget.RadioGroup(this);
+        android.widget.RadioButton rs = new android.widget.RadioButton(this), rp = new android.widget.RadioButton(this);
+        rs.setText("Simple"); rp.setText("Por puntos (la tabla de puntos, en el PC)");
+        rs.setTextColor(TEXTO); rp.setTextColor(TEXTO);
+        tipo.addView(rs); tipo.addView(rp);
+        rs.setChecked(true);
+        f.addView(tipo, separado(8));
+        f.addView(texto("Banda (vacío = todas)", 12, GRIS, false));
+        EditText banda = campo("", false, 16);
+        f.addView(banda, separado(2));
+        f.addView(texto("Modo (vacío = todos)", 12, GRIS, false));
+        EditText modo = campo("", false, 16);
+        f.addView(modo, separado(2));
+        java.util.SortedMap<String, String> d = radioclub.datosRc();
+        List<String> inds = new ArrayList<>();
+        for (String k : new String[]{"RADIOCLUB_IND_HF", "RADIOCLUB_IND_CB"}) if (!v(d, k).isEmpty()) inds.add(v(d, k));
+        for (String x : v(d, "RADIOCLUB_IND_ESP").split("[,;\\s]+")) if (!x.trim().isEmpty()) inds.add(x.trim());
+        inds.add(0, "(sin indicativo del radioclub)");
+        f.addView(texto("Indicativo del radioclub", 12, GRIS, false));
+        android.widget.Spinner ind = new android.widget.Spinner(this);
+        ind.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, inds));
+        f.addView(ind, separado(2));
+        new AlertDialog.Builder(this).setTitle("Nueva actividad del radioclub").setView(f)
+                .setPositiveButton("Crear", (dl, w) -> {
+                    String n = nom.getText().toString().trim();
+                    if (n.isEmpty()) { Toast.makeText(this, "Pon el nombre de la actividad", Toast.LENGTH_LONG).show(); return; }
+                    String ir = ind.getSelectedItemPosition() == 0 ? "" : String.valueOf(ind.getSelectedItem());
+                    String creador = operador();
+                    new Thread(() -> {
+                        String r = radioclub.crearActividad(n, rp.isChecked(), banda.getText().toString().trim().toUpperCase(Locale.ROOT),
+                                modo.getText().toString().trim().toUpperCase(Locale.ROOT), ir, creador);
+                        ui.post(() -> {
+                            Toast.makeText(this, r.isEmpty() ? "Actividad creada. Los PC del radioclub la verán en su próxima sincronización (allí le ponen su número)." : "No se ha podido: " + r, Toast.LENGTH_LONG).show();
+                            if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+                        });
+                    }, "NuevaAct").start();
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    private void rankingRc(String actUuid) {
+        List<String[]> l = radioclub.ranking(actUuid);
+        java.util.SortedMap<String, String> a = radioclub.datosActividad(actUuid);
+        boolean puntos = "PUNTOS".equalsIgnoreCase(v(a, "tipo"));
+        StringBuilder sb = new StringBuilder();
+        int pos = 0;
+        for (String[] x : l) {
+            pos++;
+            sb.append(pos).append(". ").append(x[0]).append(" · ").append(x[1]).append(" contactos");
+            if (puntos) sb.append(" · ").append(x[2]).append(" puntos");
+            sb.append('\n');
+            if (pos >= 200) break;
+        }
+        TextView tv = texto(l.isEmpty() ? "Todavía no hay contactos en esta actividad." : sb.toString(), 14, TEXTO, false);
+        tv.setPadding(dp(18), dp(8), dp(18), dp(8));
+        tv.setTextIsSelectable(true);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+        String texto = radioclub.nombreActividad(actUuid) + " · Ranking\n\n" + sb;
+        new AlertDialog.Builder(this).setTitle("Ranking · " + radioclub.nombreActividad(actUuid)).setView(sv)
+                .setPositiveButton("Compartir", (d, w) -> {
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("text/plain");
+                    i.putExtra(Intent.EXTRA_TEXT, texto);
+                    startActivity(Intent.createChooser(i, "Compartir el ranking"));
+                })
+                .setNegativeButton("Cerrar", null).show();
+    }
+
+    /** Los contactos de una actividad del radioclub en un archivo ADI, para mandarlo por WhatsApp, correo… */
+    private void exportarActividadRc(String actUuid) {
+        List<Db.Qso> qs = new ArrayList<>();
+        for (RadioclubMovil.Contacto c : radioclub.contactos(null, actUuid, 100000)) {
+            Db.Qso q = new Db.Qso();
+            q.uuid = c.uuid; q.indicativo = c.ind; q.fecha = c.fecha; q.hora = c.hora; q.banda = c.banda; q.modo = c.modo;
+            q.rstS = c.rsts; q.rstR = c.rstr; q.nombre = c.nom; q.qth = c.qth; q.grid = ""; q.comentario = c.com;
+            q.operador = c.op; q.actividad = radioclub.nombreActividad(actUuid); q.freq = c.freq;
+            qs.add(q);
+        }
+        if (qs.isEmpty()) { Toast.makeText(this, "Esta actividad no tiene contactos", Toast.LENGTH_SHORT).show(); return; }
+        String nombre = radioclub.nombreActividad(actUuid).replaceAll("[^A-Za-z0-9 _-]", "").trim();
+        compartirAdi(qs, (nombre.isEmpty() ? "actividad" : nombre) + ".adi", radioclub.nombre() + " · " + radioclub.nombreActividad(actUuid), "Compartir la actividad");
     }
 
     private boolean registroTodo = false;

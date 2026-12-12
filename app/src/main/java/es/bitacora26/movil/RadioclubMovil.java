@@ -104,7 +104,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS cuota (k TEXT PRIMARY KEY, f INTEGER, del INTEGER, socio TEXT, anio INTEGER, fecha TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS registro (id TEXT PRIMARY KEY, f INTEGER, dev TEXT, tipo TEXT, clave TEXT, del INTEGER, d TEXT)");
         db.execSQL("CREATE INDEX IF NOT EXISTS registro_f ON registro (f)");
-        db.execSQL("CREATE TABLE IF NOT EXISTS autor (k TEXT PRIMARY KEY, dev TEXT)");     // quién creó cada cosa (para «cambiar lo de otro»)
+        db.execSQL("CREATE TABLE IF NOT EXISTS autor (k TEXT PRIMARY KEY, dev TEXT)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS actd (uuid TEXT PRIMARY KEY, d TEXT)");   // todos los datos de cada actividad (umbrales, puntos…)     // quién creó cada cosa (para «cambiar lo de otro»)
         db.execSQL("CREATE TABLE IF NOT EXISTS expul (dev TEXT PRIMARY KEY, f INTEGER, del INTEGER)");
     }
 
@@ -215,7 +216,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     private void borrarTodo() {
         SQLiteDatabase db = getWritableDatabase();
-        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota", "registro", "autor", "expul"}) db.delete(t, null, null);
+        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota", "registro", "autor", "expul", "actd"}) db.delete(t, null, null);
         // La llave del móvil para el radioclub se guarda (es del aparato, no del radioclub)
         db.delete("conf", "k NOT IN ('llaveSemilla', 'llaveApuntada')", null);
     }
@@ -683,6 +684,9 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             for (String k : new String[]{"num", "hf", "cb", "nom", "qth", "cta"}) cv.put(k, v(x, k));
         } else if (tabla.equals("act")) {
             cv.put("del", l.borrar ? 1 : 0);
+            ContentValues ad = new ContentValues();
+            ad.put("uuid", l.clave); ad.put("d", l.datos);
+            db.insertWithOnConflict("actd", null, ad, SQLiteDatabase.CONFLICT_REPLACE);
             for (String[] k : new String[][]{{"nombre", "nombre"}, {"tipo", "tipo"}, {"indrc", "indrc"}, {"fecha", "fecha"}, {"banda", "banda"}, {"modo", "modo"}, {"creador", "creador"}})
                 cv.put(k[0], v(x, k[1]));
         } else {
@@ -936,6 +940,139 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             try { na = Integer.parseInt(a.num.trim()); } catch (Exception e) { na = Integer.MAX_VALUE; }
             try { nb = Integer.parseInt(b.num.trim()); } catch (Exception e) { nb = Integer.MAX_VALUE; }
             return na != nb ? Integer.compare(na, nb) : a.ind().compareTo(b.ind());
+        });
+        return l;
+    }
+
+    /** Los aparatos (PC, móviles) con los que un socio se ha presentado al radioclub. */
+    List<String> aparatosDe(Socio so) {
+        List<String> r = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT dev, op, soc FROM hola", null)) {
+            while (c.moveToNext()) {
+                String op = c.getString(1), soc = c.getString(2);
+                for (String ind : new String[]{so.hf, so.cb, so.cta.replaceAll("-\\d+$", "")})
+                    if (!ind.isEmpty() && (ind.equals(op) || ind.equals(soc))) { if (!r.contains(c.getString(0))) r.add(c.getString(0)); break; }
+            }
+        }
+        return r;
+    }
+
+    /** ¿Está expulsado? (alguno de sus aparatos lo está) */
+    boolean expulsado(Socio so) {
+        for (String dev : aparatosDe(so)) {
+            try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM expul WHERE dev = ? AND del = 0", new String[]{dev})) {
+                if (c.moveToFirst()) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Expulsa o readmite a un socio: todos sus aparatos (como el PC). Devuelve "" si ha ido bien o el error. */
+    String expulsar(Socio so, boolean expulsar) {
+        List<String> devs = aparatosDe(so);
+        if (devs.isEmpty()) return so.ind() + " aún no ha entrado en la aplicación: no tiene aparatos que expulsar";
+        try { if (expulsar && devs.contains(miLlave())) return "no te puedes expulsar a ti mismo"; } catch (Exception ignored) { }
+        for (String dev : devs) {
+            SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("nota", so.ind());
+            String r = escribir("EXPUL", dev, m, !expulsar);
+            if (!r.isEmpty()) return r;
+        }
+        return "";
+    }
+
+    /**
+     * Contraseña temporal para un operador que ha olvidado la suya (como el PC: 8 letras, PBKDF2 con sal, línea CLAVETEMP).
+     * Devuelve la contraseña para dársela, o lanza el error.
+     */
+    String claveTemporal(String op) throws Exception {
+        String letras = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        java.security.SecureRandom rnd = new java.security.SecureRandom();
+        StringBuilder t = new StringBuilder();
+        for (int i = 0; i < 8; i++) t.append(letras.charAt(rnd.nextInt(letras.length())));
+        byte[] sal = new byte[16];
+        rnd.nextBytes(sal);
+        byte[] h = Servicios.pbkdf2Sha256(t.toString().getBytes(StandardCharsets.UTF_8), sal, 120000, 32);
+        long ahora = System.currentTimeMillis();
+        SortedMap<String, String> m = new java.util.TreeMap<>();
+        m.put("sal", Ed25519Movil.base64(sal));
+        m.put("hash", Ed25519Movil.base64(h));
+        m.put("f", String.valueOf(ahora));
+        String r = escribir("CLAVETEMP", op.trim().toUpperCase(java.util.Locale.ROOT), m, false);
+        if (!r.isEmpty()) throw new Exception(r);
+        return t.toString();
+    }
+
+    // ------------------------------------------------------------------ contactos y actividades del radioclub desde el móvil
+
+    boolean esActividadDelClub(String uuid) {
+        if (uuid == null || uuid.isEmpty()) return false;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM act WHERE uuid = ? AND del = 0", new String[]{uuid})) {
+            return c.moveToFirst();
+        }
+    }
+
+    SortedMap<String, String> datosActividad(String uuid) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT d FROM actd WHERE uuid = ?", new String[]{uuid})) {
+            if (c.moveToFirst()) return LineasRc.decodificar(c.getString(0));
+        } catch (Exception ignored) { }
+        return new java.util.TreeMap<>();
+    }
+
+    /**
+     * Un contacto apuntado en el móvil en una actividad del radioclub va también al LOG Radioclub (línea QSO como la del PC,
+     * con el mismo identificador que el contacto del móvil: cuando el PC lo reciba por WiFi y lo comparta, es el mismo, no sale dos veces).
+     */
+    String apuntarContacto(Db.Qso q, String uuid, String actUuid) {
+        SortedMap<String, String> a = datosActividad(actUuid);
+        SortedMap<String, String> m = new java.util.TreeMap<>();
+        m.put("op", q.operador == null ? "" : q.operador);
+        m.put("fecha", q.fecha); m.put("hora", q.hora); m.put("ind", q.indicativo);
+        m.put("banda", q.banda); m.put("modo", q.modo);
+        m.put("ftx", q.freq == null ? "" : q.freq); m.put("frx", "");
+        m.put("rsts", q.rstS == null ? "" : q.rstS); m.put("rstr", q.rstR == null ? "" : q.rstR);
+        m.put("nom", q.nombre == null ? "" : q.nombre); m.put("qth", q.qth == null ? "" : q.qth); m.put("grid", q.grid == null ? "" : q.grid);
+        m.put("puntos", ""); m.put("num", "");
+        m.put("est", v(a, "indrc").isEmpty() ? (q.operador == null ? "" : q.operador) : v(a, "indrc"));
+        m.put("act", actUuid);
+        if (q.comentario != null && !q.comentario.isEmpty()) m.put("com", q.comentario);
+        return escribir("QSO", uuid, m, false);
+    }
+
+    /** Crea una actividad del radioclub (Simple o Puntos), como el PC. La tabla de puntos se pone en el PC. Devuelve "" o el error. */
+    String crearActividad(String nombre, boolean puntos, String banda, String modo, String indrc, String creador) {
+        SortedMap<String, String> m = new java.util.TreeMap<>();
+        m.put("nombre", nombre.trim().toUpperCase(java.util.Locale.ROOT));
+        m.put("tipo", puntos ? "PUNTOS" : "SIMPLE");
+        m.put("creador", creador);
+        m.put("bronce", "0"); m.put("plata", "0"); m.put("oro", "0"); m.put("cat6", ""); m.put("cat6u", "0");
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT);
+        f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        m.put("fecha", f.format(new java.util.Date()));
+        m.put("banda", banda); m.put("modo", modo); m.put("indrc", indrc); m.put("puntos", "");
+        return escribir("ACT", java.util.UUID.randomUUID().toString(), m, false);
+    }
+
+    /** Ranking de una actividad: indicativo contactado → contactos (y puntos), de más a menos. */
+    List<String[]> ranking(String actUuid) {
+        Map<String, int[]> r = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT ind, puntos FROM qso WHERE del = 0 AND act = ?", new String[]{actUuid})) {
+            while (c.moveToNext()) {
+                String ind = c.getString(0).trim().toUpperCase(java.util.Locale.ROOT);
+                if (ind.isEmpty()) continue;
+                int[] x = r.get(ind);
+                if (x == null) { x = new int[2]; r.put(ind, x); }
+                x[0]++;
+                try { x[1] += Integer.parseInt(c.getString(1).trim()); } catch (Exception ignored) { }
+            }
+        }
+        List<String[]> l = new ArrayList<>();
+        for (Map.Entry<String, int[]> e : r.entrySet()) l.add(new String[]{e.getKey(), String.valueOf(e.getValue()[0]), String.valueOf(e.getValue()[1])});
+        java.util.Collections.sort(l, (a, b) -> {
+            int c1 = Integer.compare(Integer.parseInt(b[2]), Integer.parseInt(a[2]));
+            if (c1 != 0) return c1;
+            int c2 = Integer.compare(Integer.parseInt(b[1]), Integer.parseInt(a[1]));
+            return c2 != 0 ? c2 : a[0].compareTo(b[0]);
         });
         return l;
     }
