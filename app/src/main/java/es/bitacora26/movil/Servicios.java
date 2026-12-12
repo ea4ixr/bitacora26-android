@@ -171,6 +171,7 @@ final class Servicios {
         String modo = q.modo.toUpperCase(Locale.ROOT);
         if (modo.equals("LSB") || modo.equals("USB")) { campo.accept("MODE", "SSB"); campo.accept("SUBMODE", modo); }
         else if (modo.equals("FT4")) { campo.accept("MODE", "MFSK"); campo.accept("SUBMODE", "FT4"); }
+        else if (modo.equals("DMR") || modo.equals("DSTAR")) { campo.accept("MODE", "DIGITALVOICE"); campo.accept("SUBMODE", modo); }   // ADIF estándar, como el PC
         else campo.accept("MODE", modo);
         campo.accept("RST_SENT", q.rstS);
         campo.accept("RST_RCVD", q.rstR);

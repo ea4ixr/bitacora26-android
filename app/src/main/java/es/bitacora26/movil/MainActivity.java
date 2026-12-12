@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.29";
+    static final String VERSION = "0.30";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
             AZUL = Color.rgb(124, 196, 255), ROJO = Color.rgb(255, 90, 79);
 
     static final String[] BANDAS_HF = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm"};
-    static final String[] MODOS_HF = {"SSB", "LSB", "USB", "AM", "FM", "CW", "FT8", "FT4"};
+    static final String[] MODOS_HF = {"SSB", "LSB", "USB", "AM", "FM", "CW", "FT8", "FT4", "DIGITALVOICE", "DMR", "DSTAR"};   // voz digital: como el PC (2.08), solo para el log
     static final String[] MODOS_CB = {"AM", "FM", "USB", "LSB"};
     private static final int PEDIR_VOZ = 26, PEDIR_LOGO = 27;
 
@@ -381,6 +381,11 @@ public class MainActivity extends Activity {
     }
 
     /** Fila de botones para elegir uno (banda o modo). */
+    /** Cómo se ve cada modo de voz digital en su botón (en el log se guarda como en el PC: DIGITALVOICE, DMR, DSTAR). */
+    static String etiquetaFicha(String o) {
+        return "DIGITALVOICE".equals(o) ? "DIG.\nVOICE" : "DSTAR".equals(o) ? "D-STAR" : o;
+    }
+
     private LinearLayout fichas(String[] opciones, String elegido, java.util.function.Consumer<String> alElegir) {
         LinearLayout todo = new LinearLayout(this);
         todo.setOrientation(LinearLayout.VERTICAL);
@@ -394,8 +399,8 @@ public class MainActivity extends Activity {
             }
             String o = opciones[i];
             boolean si = o.equals(elegido);
-            Button b = boton(o, si ? NARANJA : TARJETA, si ? OSCURO : TEXTO);
-            b.setTextSize(14);
+            Button b = boton(etiquetaFicha(o), si ? NARANJA : TARJETA, si ? OSCURO : TEXTO);
+            b.setTextSize(o.equals("DIGITALVOICE") ? 12 : 14);
             if (!si) b.setBackground(fondo(TARJETA, BORDE, 10));
             else b.setBackground(fondo(NARANJA, 0, 10));
             b.setOnClickListener(v -> alElegir.accept(o));
