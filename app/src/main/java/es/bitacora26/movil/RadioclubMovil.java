@@ -205,7 +205,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             ponerConf(db, "papelesSrv", srv ? "1" : "0");
             if (srv) traerPapeles();
             else if (!"1".equals(conf("notasLeidas"))) {
-                // Desde la 0.31 también se leen las notas de cargos: los archivos se vuelven a leer una vez (no se duplica nada)
+                // Desde la 0.32 también se leen las notas de cargos: los archivos se vuelven a leer una vez (no se duplica nada)
                 db.delete("leido", null, null);
                 ponerConf(db, "notasLeidas", "1");
                 apuntar("Se vuelve a leer todo una vez, para leer los cargos del radioclub");
@@ -892,9 +892,11 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             apuntar("Escrito " + tipo + " " + clave + (borrar ? " (borrar)" : "") + " en " + archivo);
             LineasRc.Linea l = LineasRc.leer(archivo, LineasRc.codificar(linea), TIPOS_LEER);
             if (l != null) {
-                if (TIPOS_REGISTRO.contains(l.tipo)) apuntarEnRegistro(getWritableDatabase(), archivo, l);
                 if (CargosCarpeta.TIPOS.contains(l.tipo)) guardarNota(getWritableDatabase(), archivo, l, LineasRc.codificar(linea));
-                else aplicarLinea(getWritableDatabase(), l);
+                else {   // como hasta la 0.31
+                    apuntarEnRegistro(getWritableDatabase(), archivo, l);
+                    aplicarLinea(getWritableDatabase(), l);
+                }
             }
             return "";
         } catch (Exception e) {
