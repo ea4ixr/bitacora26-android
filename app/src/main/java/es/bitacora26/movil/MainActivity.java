@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     static final String[] BANDAS_HF = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm"};
     static final String[] MODOS_HF = {"SSB", "LSB", "USB", "AM", "FM", "CW", "FT8", "FT4"};
     static final String[] MODOS_CB = {"AM", "FM", "USB", "LSB"};
-    private static final int PEDIR_VOZ = 26;
+    private static final int PEDIR_VOZ = 26, PEDIR_LOGO = 27;
 
     private Db db;
     private SharedPreferences prefs;
@@ -804,6 +804,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int pedido, int resultado, Intent datos) {
         super.onActivityResult(pedido, resultado, datos);
+        if (pedido == PEDIR_LOGO) { if (resultado == RESULT_OK && datos != null && datos.getData() != null) logoElegido(datos.getData()); return; }
         if (pedido != PEDIR_VOZ || resultado != RESULT_OK || datos == null) return;
         ArrayList<String> oidos = datos.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
         String mejor = null;
@@ -2128,7 +2129,7 @@ public class MainActivity extends Activity {
         long ult = radioclub.ultimaVez();
         String cuando = ult == 0 ? "" : new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(ult));
         izq.addView(texto(actualizandoRc ? "● Conectado · actualizando…" : "● Conectado" + (cuando.isEmpty() ? "" : " · actualizado a las " + cuando), 13, VERDE_RC, false));
-        izq.addView(texto("Tu papel: " + nombrePapel(radioclub.miPapel), 13, GRIS, false));
+        izq.addView(texto("Tu papel: " + nombrePapel(radioclub.miPapel()), 13, GRIS, false));
         if (!avisoRc.isEmpty()) izq.addView(texto(avisoRc, 12, ROJO, false));
         t.addView(izq, new LinearLayout.LayoutParams(0, -2, 1));
         View logo = logoRadioclub(76);
@@ -2209,22 +2210,90 @@ public class MainActivity extends Activity {
     /** Datos y logo del radioclub (de momento, solo para ver). */
     private void datosRadioclub() {
         contenido.addView(titulo("Datos del radioclub"));
+        boolean puedo = radioclub.tengoPermiso("DATOS");
         View logo = logoRadioclub(120);
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(120), dp(120));
         pl.gravity = Gravity.CENTER_HORIZONTAL;
         pl.topMargin = dp(8);
         contenido.addView(logo, pl);
+        if (puedo) {
+            logo.setOnClickListener(x -> {
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.setType("image/*");
+                startActivityForResult(Intent.createChooser(i, "Elige el logo del radioclub"), PEDIR_LOGO);
+            });
+            TextView ayuda = texto("Logo del radioclub · toca para cambiarlo", 12, GRIS, false);
+            ayuda.setGravity(Gravity.CENTER);
+            contenido.addView(ayuda, separado(4));
+            if (radioclub.logo() != null) {
+                TextView quitar = texto("Quitar el logo", 13, AZUL, true);
+                quitar.setGravity(Gravity.CENTER);
+                quitar.setOnClickListener(x -> new AlertDialog.Builder(this).setTitle("Quitar el logo")
+                        .setMessage("¿Quitar el logo del radioclub, para todos?")
+                        .setPositiveButton("Quitar", (d, w) -> escribirRc("LOGO", "LOGO", new java.util.TreeMap<>(), true, "Logo quitado"))
+                        .setNegativeButton("Cancelar", null).show());
+                contenido.addView(quitar, separado(4));
+            }
+        }
         java.util.SortedMap<String, String> d = radioclub.datosRc();
         String[][] campos = {{"RADIOCLUB_NOMBRE", "Nombre"}, {"RADIOCLUB_IND_HF", "Indicativo HF"}, {"RADIOCLUB_IND_CB", "Indicativo CB"},
                 {"RADIOCLUB_IND_ESP", "Indicativos especiales"}, {"RADIOCLUB_QTH", "QTH"}, {"RADIOCLUB_GRID", "Locator"}, {"RADIOCLUB_WEB", "Web"}};
         LinearLayout t = tarjeta();
-        for (String[] c : campos) {
-            t.addView(texto(c[1], 12, GRIS, false));
-            String val = v(d, c[0]);
-            t.addView(texto(val.isEmpty() ? "—" : val, 16, TEXTO, true));
+        EditText[] e = new EditText[campos.length];
+        for (int i = 0; i < campos.length; i++) {
+            t.addView(texto(campos[i][1], 12, GRIS, false));
+            String val = v(d, campos[i][0]);
+            if (puedo) {
+                e[i] = campo("", false, 16);
+                if (campos[i][0].equals("RADIOCLUB_WEB")) e[i].setFilters(new InputFilter[0]);   // la web, tal cual (sin mayúsculas)
+                e[i].setText(val);
+                t.addView(e[i], separado(2));
+            } else {
+                t.addView(texto(val.isEmpty() ? "—" : val, 16, TEXTO, true));
+            }
         }
         contenido.addView(t, separado(12));
-        contenido.addView(texto("Solo para ver: cambiar los datos y el logo llegará en la siguiente versión (pedirá el permiso «Datos»).", 12, GRIS, false), separado(8));
+        if (!puedo) {
+            contenido.addView(texto("Solo para ver: cambiar los datos y el logo pide el permiso «Datos».", 12, GRIS, false), separado(8));
+            return;
+        }
+        Button g = boton("Guardar", NARANJA, OSCURO);
+        g.setOnClickListener(x -> {
+            // Se mandan TODOS los datos del radioclub (también los que no salen aquí, como las carpetas de diplomas), igual que el PC
+            java.util.SortedMap<String, String> m = new java.util.TreeMap<>(radioclub.datosRc());
+            for (int i = 0; i < campos.length; i++) {
+                String val = e[i].getText().toString().trim();
+                m.put(campos[i][0], campos[i][0].equals("RADIOCLUB_WEB") ? val : val.toUpperCase(Locale.ROOT));
+            }
+            if (m.get("RADIOCLUB_NOMBRE").isEmpty()) { Toast.makeText(this, "El nombre del radioclub no puede quedar vacío", Toast.LENGTH_LONG).show(); return; }
+            escribirRc("RC", "RC", m, false, "Datos del radioclub guardados");
+        });
+        contenido.addView(g, separado(10));
+    }
+
+    /** El logo elegido: se reduce a 300 píxeles como mucho (lo que admiten los PC) y va en PNG, como el del PC. */
+    private void logoElegido(Uri uri) {
+        new Thread(() -> {
+            String r;
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                Bitmap b = android.graphics.BitmapFactory.decodeStream(in);
+                if (b == null) throw new Exception("no es una imagen");
+                int max = Math.max(b.getWidth(), b.getHeight());
+                if (max > 300) b = Bitmap.createScaledBitmap(b, Math.max(1, b.getWidth() * 300 / max), Math.max(1, b.getHeight() * 300 / max), true);
+                java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                b.compress(Bitmap.CompressFormat.PNG, 100, o);
+                java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+                m.put("png", android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP));
+                r = radioclub.escribir("LOGO", "LOGO", m, false);
+            } catch (Exception ex) {
+                r = ex.getMessage() == null ? "no se ha podido leer la imagen" : ex.getMessage();
+            }
+            String fin = r;
+            ui.post(() -> {
+                Toast.makeText(this, fin.isEmpty() ? "Logo cambiado. Los PC del radioclub lo verán en su próxima sincronización." : "No se ha podido: " + fin, Toast.LENGTH_LONG).show();
+                if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+            });
+        }, "Logo").start();
     }
 
     private static String nombrePapel(String p) {
@@ -2515,7 +2584,7 @@ public class MainActivity extends Activity {
     /** Permisos: el papel de cada socio que ya ha entrado, los que aún no, y qué puede hacer cada papel. */
     private void permisosRadioclub() {
         contenido.addView(titulo("Permisos"));
-        contenido.addView(texto("Tu papel: " + nombrePapel(radioclub.miPapel) + ". El papel va con la cuenta de cada persona, no con el aparato.", 13, GRIS, false), separado(4));
+        contenido.addView(texto("Tu papel: " + nombrePapel(radioclub.miPapel()) + ". El papel va con la cuenta de cada persona, no con el aparato.", 13, GRIS, false), separado(4));
         List<RadioclubMovil.Socio> todos = radioclub.socios(null);
         contenido.addView(texto("Papel de cada socio", 16, TEXTO, true), separado(14));
         int n = 0;

@@ -31,7 +31,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     /** Igual que en el PC (Radioclub.java, CARPETA_SYNC). */
     static final String CARPETA_SYNC = "Bitacora 26 - radioclub";
-    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO", "SOCIO", "HOLA", "CUOTA"));
+    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO", "SOCIO", "HOLA", "CUOTA", "EXPUL"));
     /** Lo que se apunta en el registro de cambios (como el registro del PC; los contactos no, que son muchísimos). */
     private static final Set<String> TIPOS_REGISTRO = new HashSet<>(Arrays.asList("SOCIO", "CUOTA", "RC", "LOGO", "ACT", "PERM", "EXPUL", "CARGO",
             "CLAVETEMP", "RCCLAVE", "ROL", "ADMIN", "VINC", "HOLA"));
@@ -62,7 +62,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     synchronized String informe() { return registro.toString(); }
 
     RadioclubMovil(Context c, Nube nube) {
-        super(c, "radioclub.db", null, 4);
+        super(c, "radioclub.db", null, 5);
         this.nube = nube;
     }
 
@@ -91,6 +91,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             crearTablas2(db);
             db.delete("leido", null, null);   // y otra vez para el registro de cambios
         }
+        if (antes < 5) {
+            crearTablas2(db);
+            db.delete("leido", null, null);   // y otra vez, aplicando los permisos de quien hizo cada cambio (como los PC)
+        }
     }
 
     /** Versión 2: socios y ordenadores que se han presentado (HOLA). */
@@ -100,6 +104,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS cuota (k TEXT PRIMARY KEY, f INTEGER, del INTEGER, socio TEXT, anio INTEGER, fecha TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS registro (id TEXT PRIMARY KEY, f INTEGER, dev TEXT, tipo TEXT, clave TEXT, del INTEGER, d TEXT)");
         db.execSQL("CREATE INDEX IF NOT EXISTS registro_f ON registro (f)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS autor (k TEXT PRIMARY KEY, dev TEXT)");     // quién creó cada cosa (para «cambiar lo de otro»)
+        db.execSQL("CREATE TABLE IF NOT EXISTS expul (dev TEXT PRIMARY KEY, f INTEGER, del INTEGER)");
     }
 
     // ------------------------------------------------------------------ configuración
@@ -142,7 +148,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         apuntar("Empieza. App " + MainActivity.VERSION + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         apuntar("Base de datos: " + numContactos(null) + " contactos y " + actividades().size() + " actividades ya guardados; última vez: " + ultimaVez());
         String r = actualizarDentro();
-        if (LISTO.equals(estado())) traerPapeles();
+        if (LISTO.equals(estado())) {
+            traerPapeles();
+            presentarse();
+        }
         ponerConf(getWritableDatabase(), "ultima", String.valueOf(System.currentTimeMillis()));
         apuntar("Termina: " + r + " (estado " + estado() + ", " + numContactos(null) + " contactos)");
         fase = "";
@@ -185,6 +194,11 @@ final class RadioclubMovil extends SQLiteOpenHelper {
                 return "";
             }
             guardarEstado(LISTO);
+            // Papeles en el servidor (CHARLIE SIERRA 26: su FTP o el https están en bitacora26.es): se traen ANTES de leer,
+            // para aplicar cada cambio solo si quien lo hizo tenía permiso (como los PC)
+            boolean srv = v(m, "h").toLowerCase(java.util.Locale.ROOT).contains("bitacora26.es");
+            ponerConf(db, "papelesSrv", srv ? "1" : "0");
+            if (srv) traerPapeles();
             if (esServidorPropio(m.get("h"))) return traer(pub, carpeta(m.containsKey("d") ? m.get("d") : ""));
             return traerFtp(m);
         } catch (Throwable e) {
@@ -201,7 +215,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     private void borrarTodo() {
         SQLiteDatabase db = getWritableDatabase();
-        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota", "registro"}) db.delete(t, null, null);
+        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota", "registro", "autor", "expul"}) db.delete(t, null, null);
         // La llave del móvil para el radioclub se guarda (es del aparato, no del radioclub)
         db.delete("conf", "k NOT IN ('llaveSemilla', 'llaveApuntada')", null);
     }
@@ -405,7 +419,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
                 LineasRc.Linea l = LineasRc.leer(archivo, s, TIPOS_LEER);
                 if (l == null) continue;
                 if (TIPOS_REGISTRO.contains(l.tipo)) apuntarEnRegistro(db, archivo, l);
-                if (TIPOS.contains(l.tipo) && aplicarLinea(db, l)) n++;
+                if (!TIPOS.contains(l.tipo)) continue;
+                String no = sinPermiso(db, l);
+                if (no != null) { apuntar("  no se aplica " + l.tipo + " " + l.clave + ": " + no); continue; }
+                if (aplicarLinea(db, l)) n++;
             }
             ContentValues cv = new ContentValues();
             cv.put("archivo", archivo); cv.put("pos", nuevaPos);
@@ -415,6 +432,85 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             db.endTransaction();
         }
         return n;
+    }
+
+    // ------------------------------------------------------------------ permisos al leer (las mismas reglas que Radioclub.permisoNecesario del PC)
+
+    private JSONObject papelesGuardados;
+    private String papelesGuardadosTxt = "";
+
+    private JSONObject papeles() {
+        String t = conf("papelesJson");
+        if (!t.equals(papelesGuardadosTxt)) {
+            papelesGuardadosTxt = t;
+            try { papelesGuardados = t.isEmpty() ? null : new JSONObject(t); } catch (Exception e) { papelesGuardados = null; }
+        }
+        return papelesGuardados;
+    }
+
+    /** Papel que tenía un aparato en un momento: RC (el PC Radioclub), SUPER, ADMIN o SOCIO. */
+    private String rolDe(String dev, long f) {
+        if (dev.equals(conf("pub"))) return "RC";
+        JSONObject p = papeles();
+        if (p == null) return "SOCIO";
+        long pid = -1;
+        org.json.JSONArray disp = p.optJSONArray("disp");
+        if (disp != null) for (int i = 0; i < disp.length(); i++) {
+            org.json.JSONArray x = disp.optJSONArray(i);
+            if (x != null && dev.equals(x.optString(0))) { pid = x.optLong(1); break; }
+        }
+        if (pid < 0) return "SOCIO";
+        String r = "SOCIO";
+        org.json.JSONArray l = p.optJSONArray("papeles");
+        if (l != null) for (int i = 0; i < l.length(); i++) {
+            JSONObject x = l.optJSONObject(i);
+            if (x == null || x.optLong("pid") != pid || x.optLong("desde") > f || (x.optLong("hasta") != 0 && x.optLong("hasta") < f)) continue;
+            if ("SUPER".equals(x.optString("papel"))) return "SUPER";
+            if ("ADMIN".equals(x.optString("papel"))) r = "ADMIN";
+        }
+        return r;
+    }
+
+    private boolean rolTiene(String rol, String permiso) {
+        if ("RC".equals(rol)) return true;
+        if ("RC".equals(permiso)) return false;
+        if ("PERMISOS".equals(permiso)) return "SUPER".equals(rol);
+        JSONObject p = papeles();
+        JSONObject perm = p == null ? null : p.optJSONObject("permisos");
+        String lista = perm == null ? "" : perm.optString(rol, "");
+        for (String x : lista.split(",")) if (x.trim().equals(permiso)) return true;
+        return false;
+    }
+
+    /**
+     * ¿Se puede aplicar este cambio? null = sí; si no, el motivo. Solo se comprueba cuando los papeles van por el servidor
+     * (CHARLIE SIERRA 26) y ya se tienen; si no, se aplica todo, como antes.
+     */
+    private String sinPermiso(SQLiteDatabase db, LineasRc.Linea l) {
+        if (!"1".equals(conf("papelesSrv")) || papeles() == null) return null;
+        if (!l.dev.equals(conf("pub"))) {
+            try (Cursor c = db.rawQuery("SELECT 1 FROM expul WHERE dev = ? AND del = 0", new String[]{l.dev})) {
+                if (c.moveToFirst()) return "viene de un aparato expulsado";
+            }
+        }
+        String autor = null;
+        try (Cursor c = db.rawQuery("SELECT dev FROM autor WHERE k = ?", new String[]{l.tipo + "|" + l.clave})) {
+            if (c.moveToFirst()) autor = c.getString(0);
+        }
+        boolean deOtro = autor != null && !autor.equals(l.dev);
+        String permiso;
+        switch (l.tipo) {
+            case "RC": case "LOGO": permiso = "DATOS"; break;
+            case "SOCIO": permiso = "SOCIOS"; break;
+            case "CUOTA": permiso = "CUOTAS"; break;
+            case "EXPUL": permiso = "EXPULSAR"; break;
+            case "ACT": permiso = l.borrar ? "PERMISOS" : deOtro ? "ACTIVIDADES" : null; break;
+            case "QSO": permiso = deOtro ? "CONTACTOS" : null; break;
+            default: permiso = null;
+        }
+        if (permiso == null) return null;
+        String rol = rolDe(l.dev, l.f);
+        return rolTiene(rol, permiso) ? null : "quien lo hizo no tenía el permiso «" + permiso + "»";
     }
 
     private void apuntarEnRegistro(SQLiteDatabase db, String archivo, LineasRc.Linea l) {
@@ -544,6 +640,15 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     }
 
     private boolean aplicarLinea(SQLiteDatabase db, LineasRc.Linea l) {
+        if ("EXPUL".equals(l.tipo)) {
+            ContentValues ex = new ContentValues();
+            ex.put("dev", l.clave); ex.put("f", l.f); ex.put("del", l.borrar ? 1 : 0);
+            long fg = 0;
+            try (Cursor c = db.rawQuery("SELECT f FROM expul WHERE dev = ?", new String[]{l.clave})) { if (c.moveToFirst()) fg = c.getLong(0); }
+            if (!LineasRc.sustituye(fg, l.f)) return false;
+            db.insertWithOnConflict("expul", null, ex, SQLiteDatabase.CONFLICT_REPLACE);
+            return true;
+        }
         String tabla = l.tipo.equals("QSO") ? "qso" : l.tipo.equals("ACT") ? "act" : l.tipo.equals("SOCIO") ? "socio" : l.tipo.equals("HOLA") ? "hola" : l.tipo.equals("CUOTA") ? "cuota" : "rc";
         String col = tabla.equals("rc") || tabla.equals("hola") || tabla.equals("cuota") ? "k" : "uuid";
         long fGuardada = 0;
@@ -589,6 +694,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             for (String[] k : campos) cv.put(k[0], v(x, k[1]));
         }
         db.insertWithOnConflict(tabla, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        ContentValues au = new ContentValues();
+        au.put("k", l.tipo + "|" + l.clave);
+        au.put("dev", l.dev);
+        db.insertWithOnConflict("autor", null, au, SQLiteDatabase.CONFLICT_IGNORE);   // se queda el primero que lo hizo
         return true;
     }
 
@@ -654,6 +763,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             apuntar("rc_papeles: código " + r.optInt("_codigo") + ", mi papel " + r.optString("mi_papel"));
             if (r.optInt("_codigo") != 200) return Nube.error(r);
             miPapel = r.optString("mi_papel", "SOCIO");
+            ponerConf(getWritableDatabase(), "papelesJson", r.toString());   // para comprobar permisos al leer, también sin conexión
             JSONObject p = r.optJSONObject("permisos");
             permisosPapel = p == null ? new JSONObject() : p;
             org.json.JSONArray l = r.optJSONArray("papeles");
@@ -665,7 +775,22 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     }
 
     /** ¿Mi papel tiene ese permiso? (como el PC: el Super Admin lo tiene todo lo que su papel diga; «PERMISOS» solo Super Admin) */
+    /** Si aún no se han traído los papeles en esta sesión, se usan los guardados la última vez. */
+    private void asegurarPapeles() {
+        if (permisosPapel.length() > 0) return;
+        JSONObject r = papeles();
+        if (r == null) return;
+        miPapel = r.optString("mi_papel", "SOCIO");
+        JSONObject p = r.optJSONObject("permisos");
+        if (p != null) permisosPapel = p;
+        org.json.JSONArray l = r.optJSONArray("papeles");
+        if (l != null) papelesLista = l;
+    }
+
+    String miPapel() { asegurarPapeles(); return miPapel; }
+
     boolean tengoPermiso(String permiso) {
+        asegurarPapeles();
         if ("PERMISOS".equals(permiso)) return "SUPER".equals(miPapel);
         String lista = permisosPapel.optString(miPapel, "");
         for (String x : lista.split(",")) if (x.trim().equals(permiso)) return true;
@@ -674,6 +799,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     /** Papel actual de una cuenta (SUPER, ADMIN o SOCIO). */
     String papelDe(String cuenta) {
+        asegurarPapeles();
         if (cuenta == null || cuenta.isEmpty()) return "SOCIO";
         String r = "SOCIO";
         for (int i = 0; i < papelesLista.length(); i++) {
@@ -747,6 +873,25 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         } catch (Exception e) {
             apuntar("ERROR al escribir " + tipo + ": " + e);
             return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
+    }
+
+    /**
+     * El móvil se presenta al radioclub (línea HOLA, como hacen los PC): así consta que la persona ya ha entrado y en el
+     * registro sale con su nombre. Una vez por llave del móvil (y otra si falla).
+     */
+    private void presentarse() {
+        try {
+            String llave = miLlave();
+            if (llave.equals(conf("holaHecho"))) return;
+            SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("eq", ("MOVIL " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).toUpperCase(java.util.Locale.ROOT));
+            m.put("op", nube.cuenta().toUpperCase(java.util.Locale.ROOT).replaceAll("-\\d+$", ""));
+            String r = escribir("HOLA", LineasRc.huellaDe(llave), m, false);
+            if (r.isEmpty()) ponerConf(getWritableDatabase(), "holaHecho", llave);
+            else apuntar("HOLA no enviado: " + r);
+        } catch (Exception e) {
+            apuntar("HOLA no enviado: " + e);
         }
     }
 
