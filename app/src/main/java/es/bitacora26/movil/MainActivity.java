@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.23";
+    static final String VERSION = "0.24";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2173,6 +2173,9 @@ public class MainActivity extends Activity {
     private View logoRadioclub(int tam) {
         android.graphics.Bitmap b = radioclub.logo();
         if (b != null) {
+            // El círculo se hace con un cuadrado sacado del centro del logo: si el logo no es cuadrado, así no se estira
+            int lado = Math.min(b.getWidth(), b.getHeight());
+            if (b.getWidth() != b.getHeight()) b = android.graphics.Bitmap.createBitmap(b, (b.getWidth() - lado) / 2, (b.getHeight() - lado) / 2, lado, lado);
             ImageView iv = new ImageView(this);
             androidx.core.graphics.drawable.RoundedBitmapDrawable r = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(getResources(), b);
             r.setCircular(true);
