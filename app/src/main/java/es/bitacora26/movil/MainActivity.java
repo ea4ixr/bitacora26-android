@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.26";
+    static final String VERSION = "0.27";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2031,6 +2031,7 @@ public class MainActivity extends Activity {
         if ("SOCIOS".equals(vista)) { sociosRadioclub(); return; }
         if ("PERMISOS".equals(vista)) { permisosRadioclub(); return; }
         if ("CUOTAS".equals(vista)) { cuotasRadioclub(); return; }
+        if ("REGISTRO".equals(vista)) { registroRadioclub(); return; }
         if ("CONEXION".equals(vista)) {
             contenido.addView(titulo("Cómo se conecta"));
             LinearLayout t = tarjeta();
@@ -2149,7 +2150,7 @@ public class MainActivity extends Activity {
         fila.setOrientation(LinearLayout.HORIZONTAL);
         fila.setBaselineAligned(false);
         fila.addView(cajaRc("Datos y logo", "Del radioclub", "DATOS"), new LinearLayout.LayoutParams(0, -1, 1));
-        View reg = cajaRc("Registro", "Llega en la siguiente versión", null);
+        View reg = cajaRc("Registro", "Cambios y deshacer", "REGISTRO");
         LinearLayout.LayoutParams pr = new LinearLayout.LayoutParams(0, -1, 1);
         pr.leftMargin = dp(8);
         fila.addView(reg, pr);
@@ -2332,6 +2333,66 @@ public class MainActivity extends Activity {
                 if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
             });
         }, "EscribirRc").start();
+    }
+
+    private boolean registroTodo = false;
+
+    /** Registro de cambios: quién cambió qué y cuándo; «Deshacer» en socios y cuotas (permiso «Registro»). */
+    private void registroRadioclub() {
+        contenido.addView(titulo("Registro de cambios"));
+        if (!radioclub.tengoPermiso("REGISTRO")) {
+            contenido.addView(texto("Ver el registro de cambios y deshacerlos pide el permiso «Registro».", 14, GRIS, false), separado(8));
+            return;
+        }
+        contenido.addView(texto("Quién cambió qué y cuándo. «Deshacer» lo deja como estaba, para todos (en socios y cuotas).", 13, GRIS, false), separado(4));
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        EditText busca = campo("Buscar", false, 15);
+        busca.setText(buscaRc);
+        fila.addView(busca, new LinearLayout.LayoutParams(0, -2, 1));
+        Button bb = boton("Buscar", NARANJA, OSCURO);
+        bb.setTextSize(14);
+        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(dp(96), dp(48));
+        pb.leftMargin = dp(8);
+        fila.addView(bb, pb);
+        contenido.addView(fila, separado(10));
+        Runnable buscar = () -> { buscaRc = busca.getText().toString().trim(); mostrar("RADIOCLUB"); };
+        bb.setOnClickListener(x -> buscar.run());
+        busca.setOnEditorActionListener((w, a, e) -> { buscar.run(); return true; });
+        Button todo = ficha(registroTodo ? "Ocultar actividades y conexiones" : "Ver también actividades y conexiones", registroTodo);
+        todo.setOnClickListener(x -> { registroTodo = !registroTodo; mostrar("RADIOCLUB"); });
+        contenido.addView(todo, separado(8));
+        boolean hora = prefs.getBoolean("verLocal", false);
+        SimpleDateFormat fmt = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ROOT);
+        if (!hora) fmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        List<RadioclubMovil.Cambio> l = radioclub.registro(registroTodo, buscaRc, 300);
+        if (l.isEmpty()) contenido.addView(texto("No hay cambios con ese texto.", 14, GRIS, false), separado(10));
+        for (RadioclubMovil.Cambio x : l) {
+            LinearLayout t = tarjeta();
+            t.addView(texto(fmt.format(new Date(x.f)) + (hora ? " local" : " UTC") + " · " + x.quien, 12, GRIS, false));
+            t.addView(texto(x.que, 14, TEXTO, false));
+            boolean puede = x.deshacible && radioclub.tengoPermiso("SOCIO".equals(x.tipo) ? "SOCIOS" : "CUOTAS");
+            if (puede) {
+                TextView des = texto("Deshacer", 14, AZUL, true);
+                des.setPadding(0, dp(6), 0, 0);
+                des.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Deshacer")
+                        .setMessage("«" + x.que + "»\n\nSe deja como estaba antes de este cambio, para todos." + ("SOCIO".equals(x.tipo) ? " Si era un socio nuevo, se quita (con sus cuotas)." : ""))
+                        .setPositiveButton("Deshacer", (d, w) -> {
+                            Toast.makeText(this, "Deshaciendo…", Toast.LENGTH_SHORT).show();
+                            new Thread(() -> {
+                                String r = radioclub.deshacer(x);
+                                ui.post(() -> {
+                                    Toast.makeText(this, r.isEmpty() ? "Hecho. Los PC del radioclub lo verán en su próxima sincronización." : "No se ha podido: " + r, Toast.LENGTH_LONG).show();
+                                    if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+                                });
+                            }, "Deshacer").start();
+                        })
+                        .setNegativeButton("Cancelar", null).show());
+                t.addView(des);
+            }
+            contenido.addView(t, separado(6));
+        }
+        if (l.size() >= 300) contenido.addView(texto("Salen los 300 más nuevos: escribe algo para buscar.", 12, GRIS, false), separado(8));
     }
 
     private int anioCuotas = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);

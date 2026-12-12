@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 
@@ -31,6 +32,11 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     /** Igual que en el PC (Radioclub.java, CARPETA_SYNC). */
     static final String CARPETA_SYNC = "Bitacora 26 - radioclub";
     private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO", "SOCIO", "HOLA", "CUOTA"));
+    /** Lo que se apunta en el registro de cambios (como el registro del PC; los contactos no, que son muchísimos). */
+    private static final Set<String> TIPOS_REGISTRO = new HashSet<>(Arrays.asList("SOCIO", "CUOTA", "RC", "LOGO", "ACT", "PERM", "EXPUL", "CARGO",
+            "CLAVETEMP", "RCCLAVE", "ROL", "ADMIN", "VINC", "HOLA"));
+    private static final Set<String> TIPOS_LEER = new HashSet<>();
+    static { TIPOS_LEER.addAll(TIPOS); TIPOS_LEER.addAll(TIPOS_REGISTRO); }
 
     /** Cómo está el radioclub en este móvil. */
     static final String SIN_CUENTA = "SIN_CUENTA", SIN_RADIOCLUB = "SIN_RADIOCLUB", QUITADO = "QUITADO",
@@ -56,7 +62,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     synchronized String informe() { return registro.toString(); }
 
     RadioclubMovil(Context c, Nube nube) {
-        super(c, "radioclub.db", null, 3);
+        super(c, "radioclub.db", null, 4);
         this.nube = nube;
     }
 
@@ -81,6 +87,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             crearTablas2(db);
             db.delete("leido", null, null);   // y otra vez para traer las cuotas
         }
+        if (antes < 4) {
+            crearTablas2(db);
+            db.delete("leido", null, null);   // y otra vez para el registro de cambios
+        }
     }
 
     /** Versión 2: socios y ordenadores que se han presentado (HOLA). */
@@ -88,6 +98,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS socio (uuid TEXT PRIMARY KEY, f INTEGER, del INTEGER, num TEXT, hf TEXT, cb TEXT, nom TEXT, qth TEXT, cta TEXT, dev TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS hola (k TEXT PRIMARY KEY, f INTEGER, dev TEXT, op TEXT, soc TEXT, eq TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS cuota (k TEXT PRIMARY KEY, f INTEGER, del INTEGER, socio TEXT, anio INTEGER, fecha TEXT)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS registro (id TEXT PRIMARY KEY, f INTEGER, dev TEXT, tipo TEXT, clave TEXT, del INTEGER, d TEXT)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS registro_f ON registro (f)");
     }
 
     // ------------------------------------------------------------------ configuración
@@ -189,7 +201,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     private void borrarTodo() {
         SQLiteDatabase db = getWritableDatabase();
-        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota"}) db.delete(t, null, null);
+        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola", "cuota", "registro"}) db.delete(t, null, null);
         // La llave del móvil para el radioclub se guarda (es del aparato, no del radioclub)
         db.delete("conf", "k NOT IN ('llaveSemilla', 'llaveApuntada')", null);
     }
@@ -390,9 +402,10 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             for (String s : texto.split("\n")) {
-                LineasRc.Linea l = LineasRc.leer(archivo, s, TIPOS);
+                LineasRc.Linea l = LineasRc.leer(archivo, s, TIPOS_LEER);
                 if (l == null) continue;
-                if (aplicarLinea(db, l)) n++;
+                if (TIPOS_REGISTRO.contains(l.tipo)) apuntarEnRegistro(db, archivo, l);
+                if (TIPOS.contains(l.tipo) && aplicarLinea(db, l)) n++;
             }
             ContentValues cv = new ContentValues();
             cv.put("archivo", archivo); cv.put("pos", nuevaPos);
@@ -402,6 +415,132 @@ final class RadioclubMovil extends SQLiteOpenHelper {
             db.endTransaction();
         }
         return n;
+    }
+
+    private void apuntarEnRegistro(SQLiteDatabase db, String archivo, LineasRc.Linea l) {
+        ContentValues cv = new ContentValues();
+        cv.put("id", archivo + ":" + l.f + ":" + l.tipo + ":" + l.clave + ":" + (l.borrar ? 1 : 0));
+        cv.put("f", l.f);
+        cv.put("dev", l.dev);
+        cv.put("tipo", l.tipo);
+        cv.put("clave", l.clave);
+        cv.put("del", l.borrar ? 1 : 0);
+        cv.put("d", "LOGO".equals(l.tipo) ? "" : l.datos);   // el logo ocupa mucho: no hace falta para el registro
+        db.insertWithOnConflict("registro", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    /** Una anotación del registro de cambios. */
+    static final class Cambio {
+        long f;
+        String quien, que, tipo, clave, d;
+        boolean borrar, deshacible;
+    }
+
+    /** El registro de cambios, del más nuevo al más antiguo, en palabras (como el registro del PC). */
+    List<Cambio> registro(boolean todo, String busca, int max) {
+        Map<String, String> personaDe = new java.util.HashMap<>(), socioPorUuid = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT dev, op, soc FROM hola", null)) {
+            while (c.moveToNext()) {
+                String p = !c.getString(2).isEmpty() ? c.getString(2) : c.getString(1);
+                if (!p.isEmpty()) personaDe.put(c.getString(0), p);
+            }
+        }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT uuid, hf, cb, nom FROM socio", null)) {
+            while (c.moveToNext()) {
+                String n = !c.getString(1).isEmpty() ? c.getString(1) : !c.getString(2).isEmpty() ? c.getString(2) : c.getString(3);
+                socioPorUuid.put(c.getString(0), n.toUpperCase(java.util.Locale.ROOT));
+            }
+        }
+        String rcPub = conf("pub"), miLl = "";
+        try { miLl = miLlave(); } catch (Exception ignored) { }
+        // Para saber si algo era nuevo o un cambio, se recorre del más antiguo al más nuevo
+        List<Cambio> todos = new ArrayList<>();
+        Set<String> vistos = new HashSet<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT f, dev, tipo, clave, del, d FROM registro ORDER BY f", null)) {
+            while (c.moveToNext()) {
+                Cambio x = new Cambio();
+                x.f = c.getLong(0);
+                String dev = c.getString(1);
+                x.tipo = c.getString(2); x.clave = c.getString(3); x.borrar = c.getInt(4) == 1; x.d = c.getString(5);
+                boolean nuevo = vistos.add(x.tipo + "|" + x.clave);
+                SortedMap<String, String> d;
+                try { d = LineasRc.decodificar(x.d); } catch (Exception e) { d = new java.util.TreeMap<>(); }
+                if ("SOCIO".equals(x.tipo) && !x.borrar) {
+                    String n = !v(d, "hf").isEmpty() ? v(d, "hf") : !v(d, "cb").isEmpty() ? v(d, "cb") : v(d, "nom");
+                    if (!n.isEmpty()) socioPorUuid.put(x.clave, n.toUpperCase(java.util.Locale.ROOT));
+                }
+                x.que = describir(x.tipo, x.clave, x.borrar, nuevo, d, socioPorUuid, personaDe);
+                x.quien = dev.equals(rcPub) ? "PC Radioclub" : personaDe.containsKey(dev) ? personaDe.get(dev) : dev.equals(miLl) ? "Este móvil" : "Desconocido";
+                if (dev.equals(miLl)) x.quien += " (este móvil)";
+                x.deshacible = "SOCIO".equals(x.tipo) || "CUOTA".equals(x.tipo);
+                todos.add(x);
+            }
+        }
+        java.util.Collections.reverse(todos);
+        List<Cambio> r = new ArrayList<>();
+        Set<String> rutinarios = new HashSet<>(Arrays.asList("ACT", "HOLA"));
+        String b = busca == null ? "" : busca.trim().toUpperCase(java.util.Locale.ROOT);
+        for (Cambio x : todos) {
+            if (!todo && rutinarios.contains(x.tipo)) continue;
+            if (!b.isEmpty() && !(x.quien + " " + x.que).toUpperCase(java.util.Locale.ROOT).contains(b)) continue;
+            r.add(x);
+            if (r.size() >= max) break;
+        }
+        return r;
+    }
+
+    private static String describir(String tipo, String clave, boolean borrar, boolean nuevo, SortedMap<String, String> d,
+                                     Map<String, String> socioPorUuid, Map<String, String> personaDe) {
+        switch (tipo) {
+            case "SOCIO": {
+                if (borrar) return "Quitó al socio " + (socioPorUuid.containsKey(clave) ? socioPorUuid.get(clave) : "");
+                List<String> t = new ArrayList<>();
+                if (!v(d, "num").isEmpty() && !"0".equals(v(d, "num"))) t.add("Nº " + v(d, "num"));
+                for (String k : new String[]{"hf", "cb", "nom"}) if (!v(d, k).isEmpty()) t.add(v(d, k));
+                return (nuevo ? "Añadió al socio " : "Cambió los datos del socio ") + android.text.TextUtils.join(" · ", t);
+            }
+            case "CUOTA": {
+                int b = clave.lastIndexOf('/');
+                String socio = b > 0 && socioPorUuid.containsKey(clave.substring(0, b)) ? socioPorUuid.get(clave.substring(0, b)) : "?";
+                String anio = b > 0 ? clave.substring(b + 1) : "";
+                return borrar ? "Quitó la cuota " + anio + " de " + socio
+                        : "Marcó pagada la cuota " + anio + " de " + socio + (v(d, "fecha").isEmpty() ? "" : " (" + v(d, "fecha") + ")");
+            }
+            case "CARGO": return borrar ? "Quitó el cargo de " + v(d, "ind") : "Puso a " + v(d, "ind") + " como "
+                    + ("1".equals(v(d, "grado")) ? "Super Admin" : "0".equals(v(d, "grado")) ? "socio" : "Admin");
+            case "VINC": return borrar ? "Desactivó su cargo en un ordenador" : "Activó su cargo en un ordenador";
+            case "EXPUL": return (borrar ? "Volvió a admitir un ordenador de " : "Expulsó un ordenador de ")
+                    + (personaDe.containsKey(clave) ? personaDe.get(clave) : "?") + (v(d, "nota").isEmpty() ? "" : " (" + v(d, "nota") + ")");
+            case "ROL": return borrar ? "Quitó un papel" : "Cambió un papel" + (v(d, "rol").isEmpty() ? "" : ": " + v(d, "rol"));
+            case "PERM": return "Cambió lo que puede hacer cada papel (permisos)";
+            case "CLAVETEMP": return "Puso una contraseña temporal a " + clave;
+            case "RCCLAVE": return nuevo ? "Puso la contraseña del radioclub" : "Cambió la contraseña del radioclub";
+            case "ADMIN": return nuevo ? "Se dio a conocer como PC Radioclub" : "Cambió el PC Radioclub";
+            case "RC": return nuevo ? "Puso los datos del radioclub" : "Cambió los datos del radioclub";
+            case "LOGO": return borrar ? "Quitó el logo del radioclub" : nuevo ? "Puso el logo del radioclub" : "Cambió el logo del radioclub";
+            case "ACT": return (borrar ? "Borró la actividad " : nuevo ? "Creó la actividad " : "Cambió la actividad ") + v(d, "nombre");
+            case "HOLA": return "Se conectó";
+            default: return tipo;
+        }
+    }
+
+    /**
+     * Deshace un cambio de socio o de cuota: lo deja como estaba justo antes (o lo quita, si era nuevo).
+     * Va como un cambio más, firmado, para todos. Devuelve "" si ha ido bien o el error.
+     */
+    String deshacer(Cambio x) {
+        String dAntes = null;
+        boolean delAntes = false;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT d, del FROM registro WHERE tipo = ? AND clave = ? AND f < ? ORDER BY f DESC LIMIT 1",
+                new String[]{x.tipo, x.clave, String.valueOf(x.f)})) {
+            if (c.moveToFirst()) { dAntes = c.getString(0); delAntes = c.getInt(1) == 1; }
+        }
+        try {
+            if (dAntes == null) return escribir(x.tipo, x.clave, LineasRc.decodificar(x.d), true);   // era nuevo: se quita
+            return escribir(x.tipo, x.clave, LineasRc.decodificar(dAntes), delAntes);
+        } catch (Exception e) {
+            return e.getMessage() == null ? "no se ha podido" : e.getMessage();
+        }
     }
 
     private boolean aplicarLinea(SQLiteDatabase db, LineasRc.Linea l) {
@@ -599,8 +738,11 @@ final class RadioclubMovil extends SQLiteOpenHelper {
                 }
             }
             apuntar("Escrito " + tipo + " " + clave + (borrar ? " (borrar)" : "") + " en " + archivo);
-            LineasRc.Linea l = LineasRc.leer(archivo, LineasRc.codificar(linea), TIPOS);
-            if (l != null) aplicarLinea(getWritableDatabase(), l);
+            LineasRc.Linea l = LineasRc.leer(archivo, LineasRc.codificar(linea), TIPOS_LEER);
+            if (l != null) {
+                apuntarEnRegistro(getWritableDatabase(), archivo, l);
+                aplicarLinea(getWritableDatabase(), l);
+            }
             return "";
         } catch (Exception e) {
             apuntar("ERROR al escribir " + tipo + ": " + e);
