@@ -30,7 +30,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     /** Igual que en el PC (Radioclub.java, CARPETA_SYNC). */
     static final String CARPETA_SYNC = "Bitacora 26 - radioclub";
-    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO"));
+    private static final Set<String> TIPOS = new HashSet<>(Arrays.asList("QSO", "ACT", "RC", "LOGO", "SOCIO", "HOLA"));
 
     /** Cómo está el radioclub en este móvil. */
     static final String SIN_CUENTA = "SIN_CUENTA", SIN_RADIOCLUB = "SIN_RADIOCLUB", QUITADO = "QUITADO",
@@ -56,7 +56,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     synchronized String informe() { return registro.toString(); }
 
     RadioclubMovil(Context c, Nube nube) {
-        super(c, "radioclub.db", null, 1);
+        super(c, "radioclub.db", null, 2);
         this.nube = nube;
     }
 
@@ -69,9 +69,21 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX qso_orden ON qso (orden)");
         db.execSQL("CREATE TABLE act (uuid TEXT PRIMARY KEY, f INTEGER, del INTEGER, nombre TEXT, tipo TEXT, indrc TEXT, fecha TEXT, banda TEXT, modo TEXT, creador TEXT)");
         db.execSQL("CREATE TABLE rc (k TEXT PRIMARY KEY, f INTEGER, d TEXT)");
+        crearTablas2(db);
     }
 
-    @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) { }
+    @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) {
+        if (antes < 2) {
+            crearTablas2(db);
+            db.delete("leido", null, null);   // se vuelve a leer todo una vez, para traer los socios (no se duplica nada)
+        }
+    }
+
+    /** Versión 2: socios y ordenadores que se han presentado (HOLA). */
+    private static void crearTablas2(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS socio (uuid TEXT PRIMARY KEY, f INTEGER, del INTEGER, num TEXT, hf TEXT, cb TEXT, nom TEXT, qth TEXT, cta TEXT, dev TEXT)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS hola (k TEXT PRIMARY KEY, f INTEGER, dev TEXT, op TEXT, soc TEXT, eq TEXT)");
+    }
 
     // ------------------------------------------------------------------ configuración
 
@@ -113,6 +125,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         apuntar("Empieza. App " + MainActivity.VERSION + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         apuntar("Base de datos: " + numContactos(null) + " contactos y " + actividades().size() + " actividades ya guardados; última vez: " + ultimaVez());
         String r = actualizarDentro();
+        if (LISTO.equals(estado())) traerPapeles();
         ponerConf(getWritableDatabase(), "ultima", String.valueOf(System.currentTimeMillis()));
         apuntar("Termina: " + r + " (estado " + estado() + ", " + numContactos(null) + " contactos)");
         fase = "";
@@ -144,6 +157,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
                 ponerConf(db, "pub", pub);
                 ponerConf(db, "nombre", m.containsKey("n") ? m.get("n") : "");
                 ponerConf(db, "carpeta", m.containsKey("d") ? m.get("d") : "");
+                ponerConf(db, "inv", inv);   // para escribir en el mismo sitio (se guarda en el móvil, como en los PC)
                 db.setTransactionSuccessful();
             } finally { db.endTransaction(); }
             apuntar("Invitación: tipo " + m.get("tipo") + ", servidor «" + m.get("h") + "», puerto " + m.get("p") + ", propio " + esServidorPropio(m.get("h"))
@@ -170,7 +184,9 @@ final class RadioclubMovil extends SQLiteOpenHelper {
 
     private void borrarTodo() {
         SQLiteDatabase db = getWritableDatabase();
-        for (String t : new String[]{"conf", "leido", "qso", "act", "rc"}) db.delete(t, null, null);
+        for (String t : new String[]{"leido", "qso", "act", "rc", "socio", "hola"}) db.delete(t, null, null);
+        // La llave del móvil para el radioclub se guarda (es del aparato, no del radioclub)
+        db.delete("conf", "k NOT IN ('llaveSemilla', 'llaveApuntada')", null);
     }
 
     static SortedMap<String, String> invitacion(String inv) {
@@ -259,10 +275,7 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         apuntar("FTP: servidor «" + host + "», puerto " + puerto + ", seguro " + seguro + ", carpeta «" + carpeta + "»");
         fase = "Conectando con el FTP del radioclub…";
         long t0 = System.currentTimeMillis();
-        FtpMovil.Huellas huellas = new FtpMovil.Huellas() {
-            @Override public String leer(String h) { return conf("ftpHuella_" + h.toLowerCase(java.util.Locale.ROOT)); }
-            @Override public void guardar(String h, String huella) { ponerConf(getWritableDatabase(), "ftpHuella_" + h.toLowerCase(java.util.Locale.ROOT), huella); }
-        };
+        FtpMovil.Huellas huellas = huellas();
         int nuevas = 0;
         try (FtpMovil f = new FtpMovil(host, puerto, seguro, huellas)) {
             f.entrar(v(m, "u"), v(m, "c"));
@@ -387,8 +400,8 @@ final class RadioclubMovil extends SQLiteOpenHelper {
     }
 
     private boolean aplicarLinea(SQLiteDatabase db, LineasRc.Linea l) {
-        String tabla = l.tipo.equals("QSO") ? "qso" : l.tipo.equals("ACT") ? "act" : "rc";
-        String col = tabla.equals("rc") ? "k" : "uuid";
+        String tabla = l.tipo.equals("QSO") ? "qso" : l.tipo.equals("ACT") ? "act" : l.tipo.equals("SOCIO") ? "socio" : l.tipo.equals("HOLA") ? "hola" : "rc";
+        String col = tabla.equals("rc") || tabla.equals("hola") ? "k" : "uuid";
         long fGuardada = 0;
         try (Cursor c = db.rawQuery("SELECT f FROM " + tabla + " WHERE " + col + " = ?", new String[]{l.clave})) {
             if (c.moveToFirst()) fGuardada = c.getLong(0);
@@ -402,6 +415,14 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         if (tabla.equals("rc")) {
             if (l.borrar) { db.delete("rc", "k = ?", new String[]{l.clave}); return true; }   // p. ej. han quitado el logo
             cv.put("d", l.datos);
+        } else if (tabla.equals("hola")) {
+            if (l.borrar) return false;
+            cv.put("dev", l.dev);
+            for (String k : new String[]{"op", "soc", "eq"}) cv.put(k, v(x, k).toUpperCase(java.util.Locale.ROOT));
+        } else if (tabla.equals("socio")) {
+            cv.put("del", l.borrar ? 1 : 0);
+            cv.put("dev", l.dev);
+            for (String k : new String[]{"num", "hf", "cb", "nom", "qth", "cta"}) cv.put(k, v(x, k));
         } else if (tabla.equals("act")) {
             cv.put("del", l.borrar ? 1 : 0);
             for (String[] k : new String[][]{{"nombre", "nombre"}, {"tipo", "tipo"}, {"indrc", "indrc"}, {"fecha", "fecha"}, {"banda", "banda"}, {"modo", "modo"}, {"creador", "creador"}})
@@ -427,6 +448,204 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         if (f.matches("\\d{2}/\\d{2}/\\d{4}")) ymd = f.substring(6) + f.substring(3, 5) + f.substring(0, 2);
         else ymd = f.replace("-", "").replace("/", "");
         return ymd + h;
+    }
+
+    // ------------------------------------------------------------------ escribir en el radioclub (firmado, como un PC)
+
+    /** La semilla de la llave del móvil para el radioclub (se crea la primera vez y no sale del móvil). */
+    private synchronized byte[] semilla() {
+        String h = conf("llaveSemilla");
+        if (h.length() != 64) {
+            byte[] b = new byte[32];
+            new java.security.SecureRandom().nextBytes(b);
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x & 0xff));
+            h = sb.toString();
+            ponerConf(getWritableDatabase(), "llaveSemilla", h);
+        }
+        byte[] r = new byte[32];
+        for (int i = 0; i < 32; i++) r[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16);
+        return r;
+    }
+
+    String miLlave() throws Exception { return Ed25519Movil.publicaX509Base64(semilla()); }
+
+    /** Nombre del archivo de este móvil en la carpeta del radioclub (como los PC: disp_ + 16 cifras de su llave). */
+    String miArchivo() throws Exception { return "disp_" + LineasRc.huellaDe(miLlave()) + ".txt"; }
+
+    /** Apunta la llave del móvil en la cuenta (una vez): así los PC del radioclub saben que es tuya y qué papel tienes. */
+    private void apuntarLlave() throws Exception {
+        String llave = miLlave();
+        if (llave.equals(conf("llaveApuntada"))) return;
+        String cuenta = nube.cuenta();
+        JSONObject d = new JSONObject();
+        d.put("llave", llave);
+        d.put("prueba", Ed25519Movil.base64(Ed25519Movil.firmar(semilla(), ("B26-LLAVE-RC\n" + cuenta + "\n" + llave).getBytes(StandardCharsets.UTF_8))));
+        JSONObject r = nube.firmado(cuenta, "llave_radioclub", d);
+        apuntar("llave_radioclub: código " + r.optInt("_codigo"));
+        if (r.optInt("_codigo") != 200) throw new Exception("no se ha podido preparar el móvil para escribir en el radioclub: " + Nube.error(r));
+        ponerConf(getWritableDatabase(), "llaveApuntada", llave);
+    }
+
+    // Papeles (Super Admin, Admin, Socio) y permisos de cada papel, del servidor de cuentas
+    volatile String miPapel = "SOCIO";
+    volatile JSONObject permisosPapel = new JSONObject();
+    volatile org.json.JSONArray papelesLista = new org.json.JSONArray();
+
+    /** Trae los papeles del radioclub (también apunta los aparatos de cada persona, el móvil incluido). */
+    String traerPapeles() {
+        try {
+            JSONObject d = new JSONObject();
+            d.put("club", conf("pub"));
+            JSONObject r = nube.firmado(nube.cuenta(), "rc_papeles", d);
+            apuntar("rc_papeles: código " + r.optInt("_codigo") + ", mi papel " + r.optString("mi_papel"));
+            if (r.optInt("_codigo") != 200) return Nube.error(r);
+            miPapel = r.optString("mi_papel", "SOCIO");
+            JSONObject p = r.optJSONObject("permisos");
+            permisosPapel = p == null ? new JSONObject() : p;
+            org.json.JSONArray l = r.optJSONArray("papeles");
+            papelesLista = l == null ? new org.json.JSONArray() : l;
+            return "";
+        } catch (Exception e) {
+            return "No se han podido traer los papeles: " + e.getMessage();
+        }
+    }
+
+    /** ¿Mi papel tiene ese permiso? (como el PC: el Super Admin lo tiene todo lo que su papel diga; «PERMISOS» solo Super Admin) */
+    boolean tengoPermiso(String permiso) {
+        if ("PERMISOS".equals(permiso)) return "SUPER".equals(miPapel);
+        String lista = permisosPapel.optString(miPapel, "");
+        for (String x : lista.split(",")) if (x.trim().equals(permiso)) return true;
+        return false;
+    }
+
+    /** Papel actual de una cuenta (SUPER, ADMIN o SOCIO). */
+    String papelDe(String cuenta) {
+        if (cuenta == null || cuenta.isEmpty()) return "SOCIO";
+        String r = "SOCIO";
+        for (int i = 0; i < papelesLista.length(); i++) {
+            JSONObject p = papelesLista.optJSONObject(i);
+            if (p == null || p.optLong("hasta", 0) != 0) continue;
+            String c = p.optString("cuenta", "").toUpperCase(java.util.Locale.ROOT);
+            if (!c.equals(cuenta.toUpperCase(java.util.Locale.ROOT))) continue;
+            if ("SUPER".equals(p.optString("papel"))) return "SUPER";
+            if ("ADMIN".equals(p.optString("papel"))) r = "ADMIN";
+        }
+        return r;
+    }
+
+    /** Pone el papel de una persona (lo comprueba el servidor: solo quien puede). Devuelve "" si ha ido bien o el error. */
+    String ponerPapel(String cuenta, String papel) {
+        try {
+            JSONObject d = new JSONObject();
+            d.put("club", conf("pub"));
+            d.put("cuenta", cuenta);
+            d.put("papel", papel);
+            JSONObject r = nube.firmado(nube.cuenta(), "rc_papel_poner", d);
+            apuntar("rc_papel_poner " + cuenta + " " + papel + ": código " + r.optInt("_codigo"));
+            if (r.optInt("_codigo") != 200) return Nube.error(r);
+            traerPapeles();
+            return "";
+        } catch (Exception e) {
+            return e.getMessage() == null ? "no hay conexión" : e.getMessage();
+        }
+    }
+
+    /**
+     * Escribe un cambio en el radioclub: firma la línea como un PC (misma firma y formato), la añade al archivo de este
+     * móvil (por el FTP del radioclub o por https, igual que al leer) y la aplica aquí. Se llama desde un hilo aparte.
+     */
+    synchronized String escribir(String tipo, String clave, SortedMap<String, String> datos, boolean borrar) {
+        try {
+            SortedMap<String, String> inv = invitacionGuardada();
+            if (inv == null) return "El móvil todavía no ha leído tu radioclub: pulsa Actualizar.";
+            apuntarLlave();
+            traerPapeles();   // así el servidor apunta la llave del móvil entre tus aparatos del radioclub
+            String llave = miLlave(), d = LineasRc.codificar(datos), adm = "";
+            long f = System.currentTimeMillis();
+            String msg = tipo + "\n" + clave + "\n" + f + "\n" + (borrar ? 1 : 0) + "\n" + d + "\n" + adm;
+            SortedMap<String, String> linea = new java.util.TreeMap<>();
+            linea.put("v", "1"); linea.put("t", tipo); linea.put("k", clave); linea.put("f", String.valueOf(f));
+            linea.put("del", borrar ? "1" : "0"); linea.put("d", d); linea.put("dev", llave); linea.put("adm", adm);
+            linea.put("s", Ed25519Movil.base64(Ed25519Movil.firmar(semilla(), msg.getBytes(StandardCharsets.UTF_8))));
+            byte[] b = (LineasRc.codificar(linea) + "\n").getBytes(StandardCharsets.UTF_8);
+            String archivo = miArchivo();
+            if (esServidorPropio(inv.get("h"))) {
+                JSONObject q = new JSONObject();
+                q.put("club", conf("pub")); q.put("carpeta", carpeta(v(inv, "d"))); q.put("nombre", archivo);
+                q.put("datos", Base64.encodeToString(b, Base64.NO_WRAP));
+                pedir("rc_anadir", q);
+            } else {
+                int puerto = 21;
+                try { puerto = Integer.parseInt(v(inv, "p").trim()); } catch (Exception ignored) { }
+                try (FtpMovil ftp = new FtpMovil(v(inv, "h"), puerto, "1".equals(v(inv, "s")), huellas())) {
+                    ftp.entrar(v(inv, "u"), v(inv, "c"));
+                    ftp.irACarpeta(carpeta(v(inv, "d")));
+                    ftp.anadir(archivo, b);
+                }
+            }
+            apuntar("Escrito " + tipo + " " + clave + (borrar ? " (borrar)" : "") + " en " + archivo);
+            LineasRc.Linea l = LineasRc.leer(archivo, LineasRc.codificar(linea), TIPOS);
+            if (l != null) aplicarLinea(getWritableDatabase(), l);
+            return "";
+        } catch (Exception e) {
+            apuntar("ERROR al escribir " + tipo + ": " + e);
+            return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
+    }
+
+    private FtpMovil.Huellas huellas() {
+        return new FtpMovil.Huellas() {
+            @Override public String leer(String h) { return conf("ftpHuella_" + h.toLowerCase(java.util.Locale.ROOT)); }
+            @Override public void guardar(String h, String huella) { ponerConf(getWritableDatabase(), "ftpHuella_" + h.toLowerCase(java.util.Locale.ROOT), huella); }
+        };
+    }
+
+    /** La invitación que se leyó la última vez (para escribir donde se lee). */
+    private SortedMap<String, String> invitacionGuardada() { return invitacion(conf("inv")); }
+
+    // ------------------------------------------------------------------ socios
+
+    static final class Socio {
+        String uuid, num, hf, cb, nom, qth, cta;
+        boolean haEntrado;
+        String ind() { return !hf.isEmpty() ? hf : cb; }
+        String cuenta() { return !cta.isEmpty() && !cta.equals("-") ? cta : !hf.isEmpty() ? hf : ""; }
+    }
+
+    List<Socio> socios(String busca) {
+        List<Socio> l = new ArrayList<>();
+        Set<String> entrados = new HashSet<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT op, soc FROM hola", null)) {
+            while (c.moveToNext()) { entrados.add(c.getString(0)); entrados.add(c.getString(1)); }
+        }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT uuid, num, hf, cb, nom, qth, cta FROM socio WHERE del = 0", null)) {
+            while (c.moveToNext()) {
+                Socio s = new Socio();
+                s.uuid = c.getString(0); s.num = c.getString(1); s.hf = c.getString(2).trim().toUpperCase(java.util.Locale.ROOT);
+                s.cb = c.getString(3).trim().toUpperCase(java.util.Locale.ROOT); s.nom = c.getString(4); s.qth = c.getString(5); s.cta = c.getString(6).trim().toUpperCase(java.util.Locale.ROOT);
+                s.haEntrado = (!s.hf.isEmpty() && entrados.contains(s.hf)) || (!s.cb.isEmpty() && entrados.contains(s.cb)) || (!s.cta.isEmpty() && entrados.contains(s.cta));
+                String b = busca == null ? "" : busca.trim().toUpperCase(java.util.Locale.ROOT);
+                if (!b.isEmpty() && !(s.hf + " " + s.cb + " " + s.nom.toUpperCase(java.util.Locale.ROOT) + " " + s.qth.toUpperCase(java.util.Locale.ROOT) + " " + s.num).contains(b)) continue;
+                l.add(s);
+            }
+        }
+        java.util.Collections.sort(l, (a, b) -> {
+            int na, nb;
+            try { na = Integer.parseInt(a.num.trim()); } catch (Exception e) { na = Integer.MAX_VALUE; }
+            try { nb = Integer.parseInt(b.num.trim()); } catch (Exception e) { nb = Integer.MAX_VALUE; }
+            return na != nb ? Integer.compare(na, nb) : a.ind().compareTo(b.ind());
+        });
+        return l;
+    }
+
+    /** Número para un socio nuevo: el siguiente al más alto. */
+    int siguienteNumero() {
+        int max = 0;
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT num FROM socio WHERE del = 0", null)) {
+            while (c.moveToNext()) try { max = Math.max(max, Integer.parseInt(c.getString(0).trim())); } catch (Exception ignored) { }
+        }
+        return max + 1;
     }
 
     // ------------------------------------------------------------------ lo que se enseña

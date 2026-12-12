@@ -151,6 +151,49 @@ final class FtpMovil implements AutoCloseable {
         if (!transferir("RETR " + nombre, r)) throw new Exception("no se ha podido bajar " + nombre + " (" + ultimaRespuesta + ")");
     }
 
+    /** Añade al final del archivo (lo crea si no existe). Solo se usa para el archivo propio del móvil (disp_…). */
+    void anadir(String nombre, byte[] datos) throws Exception {
+        if (!transferirSubida("APPE " + nombre, datos)) throw new Exception("no se ha podido escribir en el FTP del radioclub (" + ultimaRespuesta + ")");
+    }
+
+    private int abrirPuertoDatos() throws Exception {
+        if (orden("EPSV") == 229) {
+            Matcher m = Pattern.compile("\\(\\|\\|\\|(\\d+)\\|\\)").matcher(ultimaRespuesta);
+            if (!m.find()) throw new Exception("respuesta EPSV rara: " + ultimaRespuesta);
+            return Integer.parseInt(m.group(1));
+        }
+        if (orden("PASV") != 227) throw new Exception("el FTP no admite el modo pasivo (" + ultimaRespuesta + ")");
+        Matcher m = Pattern.compile("(\\d+),(\\d+),(\\d+),(\\d+),(\\d+),(\\d+)").matcher(ultimaRespuesta);
+        if (!m.find()) throw new Exception("respuesta PASV rara: " + ultimaRespuesta);
+        return Integer.parseInt(m.group(5)) * 256 + Integer.parseInt(m.group(6));
+    }
+
+    private boolean transferirSubida(String ordenFtp, byte[] datos) throws Exception {
+        int puertoDatos = abrirPuertoDatos();
+        Socket s = new Socket();
+        s.connect(new InetSocketAddress(control.getInetAddress(), puertoDatos), 15000);
+        s.setSoTimeout(30000);
+        try {
+            int c = orden(ordenFtp);
+            if (c != 150 && c != 125) return false;
+            Socket d = s;
+            if (seguro) {
+                SSLSocket t = (SSLSocket) fabricaTls.createSocket(s, host, puerto, true);
+                t.setUseClientMode(true);
+                t.startHandshake();
+                d = t;
+            }
+            java.io.OutputStream os = d.getOutputStream();
+            os.write(datos);
+            os.flush();
+            d.close();
+            int fin = respuesta();
+            return fin == 226 || fin == 250;
+        } finally {
+            try { s.close(); } catch (Exception ignored) { }
+        }
+    }
+
     private boolean transferir(String ordenFtp, Recibir r) throws Exception {
         int puertoDatos;
         if (orden("EPSV") == 229) {

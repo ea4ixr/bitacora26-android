@@ -2028,6 +2028,8 @@ public class MainActivity extends Activity {
         volver.setOnClickListener(x -> { rcVista = "INICIO"; rcAct = null; buscaRc = ""; mostrar("RADIOCLUB"); });
         contenido.addView(volver);
         if ("DATOS".equals(vista)) { datosRadioclub(); return; }
+        if ("SOCIOS".equals(vista)) { sociosRadioclub(); return; }
+        if ("PERMISOS".equals(vista)) { permisosRadioclub(); return; }
         if ("CONEXION".equals(vista)) {
             contenido.addView(titulo("Cómo se conecta"));
             LinearLayout t = tarjeta();
@@ -2124,6 +2126,7 @@ public class MainActivity extends Activity {
         long ult = radioclub.ultimaVez();
         String cuando = ult == 0 ? "" : new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(ult));
         izq.addView(texto(actualizandoRc ? "● Conectado · actualizando…" : "● Conectado" + (cuando.isEmpty() ? "" : " · actualizado a las " + cuando), 13, VERDE_RC, false));
+        izq.addView(texto("Tu papel: " + nombrePapel(radioclub.miPapel), 13, GRIS, false));
         if (!avisoRc.isEmpty()) izq.addView(texto(avisoRc, 12, ROJO, false));
         t.addView(izq, new LinearLayout.LayoutParams(0, -2, 1));
         View logo = logoRadioclub(76);
@@ -2136,9 +2139,10 @@ public class MainActivity extends Activity {
         int nq = radioclub.numContactos(null), na = radioclub.numActividades();
         entradaRc("LOG Radioclub", "Los contactos de todos los socios · " + nq, "LOG");
         entradaRc("Actividades del radioclub", na + (na == 1 ? " actividad" : " actividades") + " · sus contactos", "ACT");
-        entradaRc("Socios", "Llega en la siguiente versión", null);
+        int ns = radioclub.socios(null).size();
+        entradaRc("Socios", ns + (ns == 1 ? " socio" : " socios") + " · ficha, alta y baja", "SOCIOS");
         entradaRc("Cuotas", "Llega en la siguiente versión", null);
-        entradaRc("Permisos", "Llega en la siguiente versión", null);
+        entradaRc("Permisos", "Papel de cada socio y qué puede hacer cada papel", "PERMISOS");
         LinearLayout fila = new LinearLayout(this);
         fila.setOrientation(LinearLayout.HORIZONTAL);
         fila.setBaselineAligned(false);
@@ -2219,6 +2223,180 @@ public class MainActivity extends Activity {
         }
         contenido.addView(t, separado(12));
         contenido.addView(texto("Solo para ver: cambiar los datos y el logo llegará en la siguiente versión (pedirá el permiso «Datos»).", 12, GRIS, false), separado(8));
+    }
+
+    private static String nombrePapel(String p) {
+        return "SUPER".equals(p) ? "Super Admin" : "ADMIN".equals(p) ? "Admin" : "Socio";
+    }
+
+    private static final String[][] PERMISOS_RC = {{"SOCIOS", "Socios"}, {"CUOTAS", "Cuotas"}, {"DATOS", "Datos y logo"}, {"ACTIVIDADES", "Actividades"},
+            {"CONTACTOS", "Contactos de otros"}, {"LISTACB", "Lista BANDA CIUDADANA"}, {"INVITAR", "Invitar"}, {"ADMINS", "Poner y quitar Admins"},
+            {"EXPULSAR", "Expulsar"}, {"CLAVETEMP", "Contraseña temporal"}, {"REGISTRO", "Registro"}};
+
+    /** Socios del radioclub: lista, ficha, alta y baja (según tu papel). */
+    private void sociosRadioclub() {
+        contenido.addView(titulo("Socios"));
+        boolean puedo = radioclub.tengoPermiso("SOCIOS");
+        if (puedo) {
+            Button alta = boton("+ Alta de socio", NARANJA, OSCURO);
+            alta.setTextSize(15);
+            alta.setOnClickListener(x -> fichaSocio(null));
+            contenido.addView(alta, separado(6));
+        } else {
+            contenido.addView(texto("Solo para ver: dar de alta, cambiar o dar de baja socios pide el permiso «Socios».", 12, GRIS, false), separado(6));
+        }
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        EditText busca = campo("Buscar indicativo o nombre", false, 15);
+        busca.setText(buscaRc);
+        fila.addView(busca, new LinearLayout.LayoutParams(0, -2, 1));
+        Button bb = boton("Buscar", NARANJA, OSCURO);
+        bb.setTextSize(14);
+        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(dp(96), dp(48));
+        pb.leftMargin = dp(8);
+        fila.addView(bb, pb);
+        contenido.addView(fila, separado(10));
+        Runnable buscar = () -> { buscaRc = busca.getText().toString().trim(); mostrar("RADIOCLUB"); };
+        bb.setOnClickListener(x -> buscar.run());
+        busca.setOnEditorActionListener((w, a, e) -> { buscar.run(); return true; });
+        List<RadioclubMovil.Socio> l = radioclub.socios(buscaRc);
+        if (l.isEmpty()) contenido.addView(texto(buscaRc.isEmpty() ? "No hay socios todavía." : "No hay ninguno con ese texto.", 14, GRIS, false), separado(10));
+        for (RadioclubMovil.Socio so : l) {
+            LinearLayout t = tarjeta();
+            String inds = so.hf + (so.hf.isEmpty() || so.cb.isEmpty() ? "" : " · ") + so.cb;
+            t.addView(texto((so.num.isEmpty() ? "" : "Nº " + so.num + "  ") + inds, 16, NARANJA, true));
+            String nq = so.nom + (so.nom.isEmpty() || so.qth.isEmpty() ? "" : ", ") + so.qth;
+            if (!nq.isEmpty()) t.addView(texto(nq, 13, TEXTO, false));
+            t.addView(texto(nombrePapel(radioclub.papelDe(so.cuenta())) + (so.haEntrado ? "" : " · aún no ha entrado en la aplicación"), 12, GRIS, false));
+            t.setOnClickListener(x -> fichaSocio(so));
+            contenido.addView(t, separado(6));
+        }
+    }
+
+    /** Ficha de un socio (null = alta de uno nuevo). Con permiso «Socios» se puede cambiar y dar de baja. */
+    private void fichaSocio(RadioclubMovil.Socio so) {
+        boolean puedo = radioclub.tengoPermiso("SOCIOS");
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.VERTICAL);
+        f.setPadding(dp(18), dp(8), dp(18), 0);
+        String[][] campos = {{"Número de socio", so == null ? String.valueOf(radioclub.siguienteNumero()) : so.num, "n"},
+                {"Indicativo HF", so == null ? "" : so.hf, ""}, {"Indicativo CB", so == null ? "" : so.cb, ""},
+                {"Nombre", so == null ? "" : so.nom, ""}, {"QTH", so == null ? "" : so.qth, ""}};
+        EditText[] e = new EditText[campos.length];
+        for (int i = 0; i < campos.length; i++) {
+            f.addView(texto(campos[i][0], 12, GRIS, false));
+            e[i] = campo("", "n".equals(campos[i][2]), 16);
+            e[i].setText(campos[i][1]);
+            e[i].setEnabled(puedo);
+            f.addView(e[i], separado(2));
+        }
+        if (so != null) f.addView(texto(so.haEntrado ? "Ya ha entrado en la aplicación." : "Aún no ha entrado en la aplicación.", 12, GRIS, false), separado(8));
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(so == null ? "Alta de socio" : "Ficha del socio").setView(f);
+        if (!puedo) {
+            b.setPositiveButton("Cerrar", null).show();
+            return;
+        }
+        b.setPositiveButton("Guardar", (dlg, w) -> {
+            java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+            m.put("num", e[0].getText().toString().replaceAll("[^0-9]", ""));
+            m.put("hf", e[1].getText().toString().trim().toUpperCase(Locale.ROOT));
+            m.put("cb", e[2].getText().toString().trim().toUpperCase(Locale.ROOT));
+            m.put("nom", e[3].getText().toString().trim().toUpperCase(Locale.ROOT));
+            m.put("qth", e[4].getText().toString().trim().toUpperCase(Locale.ROOT));
+            if (so != null && !so.cta.isEmpty()) m.put("cta", so.cta);
+            if (m.get("hf").isEmpty() && m.get("cb").isEmpty()) { Toast.makeText(this, "Pon el indicativo HF o el de CB", Toast.LENGTH_LONG).show(); return; }
+            escribirRc("SOCIO", so == null ? java.util.UUID.randomUUID().toString() : so.uuid, m, false, so == null ? "Socio dado de alta" : "Ficha guardada");
+        });
+        b.setNegativeButton("Cancelar", null);
+        if (so != null) b.setNeutralButton("Dar de baja", (dlg, w) -> new AlertDialog.Builder(this)
+                .setTitle("Dar de baja")
+                .setMessage("¿Dar de baja a " + (so.ind().isEmpty() ? "este socio" : so.ind()) + "?\n\nSe quita de la lista de socios del radioclub, con sus cuotas, para todos.")
+                .setPositiveButton("Dar de baja", (d2, w2) -> {
+                    java.util.SortedMap<String, String> m = new java.util.TreeMap<>();
+                    m.put("num", so.num); m.put("hf", so.hf); m.put("cb", so.cb); m.put("nom", so.nom); m.put("qth", so.qth);
+                    if (!so.cta.isEmpty()) m.put("cta", so.cta);
+                    escribirRc("SOCIO", so.uuid, m, true, "Socio dado de baja");
+                })
+                .setNegativeButton("Cancelar", null).show());
+        b.show();
+    }
+
+    /** Escribe un cambio en el radioclub en un hilo aparte y avisa de cómo ha ido. */
+    private void escribirRc(String tipo, String clave, java.util.SortedMap<String, String> datos, boolean borrar, String hecho) {
+        Toast.makeText(this, "Guardando en el radioclub…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String r = radioclub.escribir(tipo, clave, datos, borrar);
+            ui.post(() -> {
+                Toast.makeText(this, r.isEmpty() ? hecho + ". Los PC del radioclub lo verán en su próxima sincronización." : "No se ha podido guardar: " + r, Toast.LENGTH_LONG).show();
+                if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+            });
+        }, "EscribirRc").start();
+    }
+
+    /** Permisos: el papel de cada socio que ya ha entrado, los que aún no, y qué puede hacer cada papel. */
+    private void permisosRadioclub() {
+        contenido.addView(titulo("Permisos"));
+        contenido.addView(texto("Tu papel: " + nombrePapel(radioclub.miPapel) + ". El papel va con la cuenta de cada persona, no con el aparato.", 13, GRIS, false), separado(4));
+        List<RadioclubMovil.Socio> todos = radioclub.socios(null);
+        contenido.addView(texto("Papel de cada socio", 16, TEXTO, true), separado(14));
+        int n = 0;
+        for (RadioclubMovil.Socio so : todos) {
+            if (!so.haEntrado) continue;
+            n++;
+            String papel = radioclub.papelDe(so.cuenta());
+            LinearLayout t = tarjeta();
+            t.setOrientation(LinearLayout.HORIZONTAL);
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout izq = new LinearLayout(this);
+            izq.setOrientation(LinearLayout.VERTICAL);
+            izq.addView(texto(so.ind(), 15, NARANJA, true));
+            if (!so.nom.isEmpty()) izq.addView(texto(so.nom, 12, GRIS, false));
+            t.addView(izq, new LinearLayout.LayoutParams(0, -2, 1));
+            t.addView(texto(nombrePapel(papel), 14, "SOCIO".equals(papel) ? GRIS : VERDE_RC, true));
+            t.setOnClickListener(x -> cambiarPapel(so, papel));
+            contenido.addView(t, separado(6));
+        }
+        if (n == 0) contenido.addView(texto("Todavía no ha entrado ningún socio.", 13, GRIS, false), separado(6));
+        StringBuilder faltan = new StringBuilder();
+        for (RadioclubMovil.Socio so : todos) if (!so.haEntrado) faltan.append(faltan.length() == 0 ? "" : " · ").append(so.ind());
+        if (faltan.length() > 0) {
+            contenido.addView(texto("Todavía no han entrado", 16, TEXTO, true), separado(14));
+            contenido.addView(texto(faltan + "\nCada uno aparece arriba solo, como Socio, en cuanto entra en la aplicación con su cuenta.", 13, GRIS, false), separado(4));
+        }
+        contenido.addView(texto("Qué puede cada papel", 16, TEXTO, true), separado(14));
+        for (String pp : new String[]{"SUPER", "ADMIN", "SOCIO"}) {
+            String lista = radioclub.permisosPapel.optString(pp, "");
+            List<String> nombres = new ArrayList<>();
+            for (String[] pr : PERMISOS_RC) for (String x : lista.split(",")) if (x.trim().equals(pr[0])) nombres.add(pr[1]);
+            LinearLayout t = tarjeta();
+            t.addView(texto(nombrePapel(pp), 15, TEXTO, true));
+            t.addView(texto(nombres.isEmpty() ? "Apuntar sus contactos y ver lo del radioclub" : String.join(" · ", nombres), 12, GRIS, false));
+            contenido.addView(t, separado(6));
+        }
+        contenido.addView(texto("Lo que puede cada papel se cambia en el PC Radioclub.", 12, GRIS, false), separado(8));
+    }
+
+    private void cambiarPapel(RadioclubMovil.Socio so, String actual) {
+        String cuenta = so.cuenta();
+        if (cuenta.isEmpty()) { Toast.makeText(this, so.ind() + " no tiene cuenta de Bitácora 26", Toast.LENGTH_LONG).show(); return; }
+        String[] papeles = {"SUPER", "ADMIN", "SOCIO"};
+        String[] nombres = {"Super Admin", "Admin", "Socio"};
+        int marcado = "SUPER".equals(actual) ? 0 : "ADMIN".equals(actual) ? 1 : 2;
+        int[] elegido = {marcado};
+        new AlertDialog.Builder(this).setTitle("Papel de " + so.ind())
+                .setSingleChoiceItems(nombres, marcado, (d, w) -> elegido[0] = w)
+                .setPositiveButton("Guardar", (d, w) -> {
+                    if (elegido[0] == marcado) return;
+                    Toast.makeText(this, "Guardando…", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        String r = radioclub.ponerPapel(cuenta, papeles[elegido[0]]);
+                        ui.post(() -> {
+                            Toast.makeText(this, r.isEmpty() ? so.ind() + " ya es " + nombres[elegido[0]] : "No se ha podido: " + r, Toast.LENGTH_LONG).show();
+                            if ("RADIOCLUB".equals(pantalla)) mostrar("RADIOCLUB");
+                        });
+                    }, "Papel").start();
+                })
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private static String v(java.util.SortedMap<String, String> m, String k) { String s = m.get(k); return s == null ? "" : s.trim(); }

@@ -85,6 +85,17 @@ final class LineasRc {
         return null;
     }
 
+    /** Lo contrario de decodificar, igual que el PC (Radioclub.codificar): ordenado y con URLEncoder. */
+    static String codificar(SortedMap<String, String> m) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : m.entrySet()) {
+            if (sb.length() > 0) sb.append('&');
+            sb.append(java.net.URLEncoder.encode(e.getKey(), "UTF-8")).append('=')
+                    .append(java.net.URLEncoder.encode(e.getValue() == null ? "" : e.getValue(), "UTF-8"));
+        }
+        return sb.toString();
+    }
+
     /** «clave=valor&clave=valor» (como el PC, con URLEncoder). */
     static SortedMap<String, String> decodificar(String s) throws Exception {
         SortedMap<String, String> m = new TreeMap<>();
