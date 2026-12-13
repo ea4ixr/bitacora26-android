@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.32";
+    static final String VERSION = "0.33";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -622,6 +622,15 @@ public class MainActivity extends Activity {
             sub.setTextColor(n == 0 ? VERDE : GRIS);
         };
 
+        // Lo que se ha rellenado solo (de tus contactos, de la lista BANDA CIUDADANA, de QRZ.com o del Cluster): si cambias
+        // o borras el indicativo, se quita, para que no se quede el nombre y el QTH de otro. Lo que escribas tú no se toca.
+        final EditText[] autoCampos = {nombre, qth, grid};
+        final String[] autoValor = {"", "", ""};
+        final java.util.function.BiConsumer<Integer, String> rellenar = (k, val) -> {
+            if (val == null || val.isEmpty() || autoCampos[k].getText().length() > 0) return;
+            autoCampos[k].setText(val);
+            autoValor[k] = autoCampos[k].getText().toString();
+        };
         final Runnable[] buscarQrz = new Runnable[1];
         buscarQrz[0] = () -> {
             String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
@@ -640,9 +649,9 @@ public class MainActivity extends Activity {
                     verQrz.setText("Ver " + i + " en QRZ.com");
                     verQrz.setVisibility(View.VISIBLE);
                     if (faltan) {   // solo lo que falta: primero van los datos propios
-                        if (nombre.getText().length() == 0 && !d[0].isEmpty()) nombre.setText(d[0].toUpperCase(Locale.ROOT));
-                        if (qth.getText().length() == 0 && !d[1].isEmpty()) qth.setText(d[1].toUpperCase(Locale.ROOT));
-                        if (grid.getText().length() == 0 && !d[2].isEmpty()) grid.setText(d[2].toUpperCase(Locale.ROOT));
+                        rellenar.accept(0, d[0].toUpperCase(Locale.ROOT));
+                        rellenar.accept(1, d[1].toUpperCase(Locale.ROOT));
+                        rellenar.accept(2, d[2].toUpperCase(Locale.ROOT));
                     }
                     pintarPais.run();
                 });
@@ -657,13 +666,17 @@ public class MainActivity extends Activity {
                 String i = s.toString().trim();
                 ui.removeCallbacks(esperaQrz);
                 verQrz.setVisibility(View.GONE);
+                for (int k = 0; k < 3; k++) {   // fuera lo que se rellenó solo para el indicativo de antes (si no lo has cambiado tú)
+                    if (!autoValor[k].isEmpty() && autoValor[k].equals(autoCampos[k].getText().toString())) autoCampos[k].setText("");
+                    autoValor[k] = "";
+                }
                 if (i.length() >= 3) {
                     String[] d = db.datosDe(i.toUpperCase(Locale.ROOT));   // primero los datos propios, como en el PC
                     if (d == null && cb) { String[] l = db.datosCb(i.toUpperCase(Locale.ROOT)); if (l != null) d = new String[]{l[0], l[1], null}; }   // luego la lista BANDA CIUDADANA
                     if (d != null) {
-                        if (nombre.getText().length() == 0 && d[0] != null) nombre.setText(d[0]);
-                        if (qth.getText().length() == 0 && d[1] != null) qth.setText(d[1]);
-                        if (grid.getText().length() == 0 && d[2] != null) grid.setText(d[2]);
+                        rellenar.accept(0, d[0]);
+                        rellenar.accept(1, d[1]);
+                        rellenar.accept(2, d[2]);
                     }
                     ui.postDelayed(esperaQrz, 900);   // se busca en QRZ.com cuando deja de escribir
                 }
@@ -735,9 +748,9 @@ public class MainActivity extends Activity {
             // Cuando termine la búsqueda normal, se completa con lo que da el Cluster de Bitácora 26 (solo lo vacío), como el PC
             if (!pr[2].isEmpty() || !pr[3].isEmpty() || !pr[4].isEmpty()) ui.postDelayed(() -> {
                 if (!pr[0].equalsIgnoreCase(ind.getText().toString().trim())) return;
-                if (nombre.getText().length() == 0 && !pr[2].isEmpty()) nombre.setText(pr[2].toUpperCase(Locale.ROOT));
-                if (qth.getText().length() == 0 && !pr[3].isEmpty()) qth.setText(pr[3].toUpperCase(Locale.ROOT));
-                if (grid.getText().length() == 0 && !pr[4].isEmpty()) grid.setText(pr[4].toUpperCase(Locale.ROOT));
+                rellenar.accept(0, pr[2].toUpperCase(Locale.ROOT));
+                rellenar.accept(1, pr[3].toUpperCase(Locale.ROOT));
+                rellenar.accept(2, pr[4].toUpperCase(Locale.ROOT));
                 pintarPais.run();
             }, 1500);
         }
@@ -821,8 +834,8 @@ public class MainActivity extends Activity {
         if (pedido == PEDIR_LOGO) { if (resultado == RESULT_OK && datos != null && datos.getData() != null) logoElegido(datos.getData()); return; }
         if (pedido != PEDIR_VOZ || resultado != RESULT_OK || datos == null) return;
         ArrayList<String> oidos = datos.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        String mejor = null;
-        if (oidos != null)
+        String mejor = "CB".equals(tipoSel) ? indicativoCbDictado(oidos) : null;
+        if (mejor == null && oidos != null)
             for (String o : oidos) {
                 String c = Voz.aIndicativo(o);
                 if (c.matches("[A-Z0-9/]{3,15}") && (mejor == null || (Paises.esIndicativoRadioaficionado(c) && !Paises.esIndicativoRadioaficionado(mejor)))) mejor = c;
@@ -835,6 +848,30 @@ public class MainActivity extends Activity {
             campoIndicativo.setText(mejor);
             campoIndicativo.setSelection(mejor.length());
         }
+    }
+
+    /**
+     * En CB los indicativos suelen ser palabras («PICUA», «LOBO BLANCO»), no fonético: se usa lo que se ha oído tal cual.
+     * Primero, lo que esté en la lista BANDA CIUDADANA; si no, lo oído con números sin espacios; si no, lo dicho en
+     * fonético con números («tres cero charlie…»); si no, lo primero que se ha oído. null si no hay nada que valga.
+     */
+    private String indicativoCbDictado(List<String> oidos) {
+        if (oidos == null || oidos.isEmpty()) return null;
+        List<String> tal = new ArrayList<>(), fon = new ArrayList<>();
+        for (String o : oidos) {
+            String t = limpiarIndicativo(o == null ? "" : o.replaceAll("[^\\p{L}\\p{N}/ ]", " "), true);
+            if (errorIndicativo(t, true) == null) tal.add(t);
+            String f = Voz.aIndicativo(o);
+            if (f.matches("[A-Z0-9/]{3,15}") && f.matches(".*\\d.*")) fon.add(f);
+        }
+        for (String t : tal) {
+            if (db.datosCb(t) != null) return t;
+            if (db.datosCb(t.replace(" ", "")) != null) return t.replace(" ", "");
+        }
+        for (String f : fon) if (db.datosCb(f) != null) return f;
+        if (!tal.isEmpty() && tal.get(0).matches(".*\\d.*")) return tal.get(0).replace(" ", "");   // «30 AB 123» → 30AB123
+        if (!fon.isEmpty()) return fon.get(0);   // dicho en fonético: «tres cero charlie sierra dos seis» → 30CS26
+        return tal.isEmpty() ? null : tal.get(0);   // una palabra: «picua» → PICUA
     }
 
     // ------------------------------------------------------------------ ON AIR (Cluster de Bitácora 26, igual que el PC)
