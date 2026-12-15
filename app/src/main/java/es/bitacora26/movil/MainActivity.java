@@ -1579,26 +1579,11 @@ public class MainActivity extends Activity {
             contenido.addView(f);
         }
 
-        // Velocidad: automática (la busca sola) o la que tengas puesta en el menú de la emisora
+        // Velocidad: la busca la app sola (primero prueba la que funcionó la última vez)
         int vel = prefs.getInt("catBaudios", 0);
-        contenido.addView(rotulo("VELOCIDAD (BAUDIOS)"));
-        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout fv = new LinearLayout(this);
-        fv.setOrientation(LinearLayout.HORIZONTAL);
-        List<Integer> vels = new ArrayList<>();
-        vels.add(0);
-        for (int x : RigDirecto.VELOCIDADES) vels.add(x);
-        for (int x : vels) {
-            Button b = ficha(x == 0 ? "Buscarla sola" : String.valueOf(x), x == vel);
-            b.setTextSize(13);
-            b.setOnClickListener(v -> { prefs.edit().putInt("catBaudios", x).apply(); mostrar("AIRE"); });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(44));
-            p.rightMargin = dp(6);
-            fv.addView(b, p);
-        }
-        hs.addView(fv);
-        contenido.addView(hs);
+        TextView nota = texto("La velocidad (baudios) la busca la app sola" + (vel > 0 ? ": la última vez fue " + vel + "." : "."), 12, GRIS, false);
+        nota.setPadding(0, dp(10), 0, 0);
+        contenido.addView(nota);
 
         TextView avance = texto(CatMovil.conectando ? "Conectando…" : "", 14, AZUL, false);
         avance.setPadding(0, dp(10), 0, 0);
@@ -1614,8 +1599,8 @@ public class MainActivity extends Activity {
                 String error = CatMovil.conectar(this, modelo, puerto, vel, txt -> ui.post(() -> avance.setText(txt)));
                 ui.post(() -> {
                     if (error == null) {
-                        // Si la ha buscado sola, se guarda la que ha contestado para la próxima vez
-                        if (vel == 0) prefs.edit().putInt("catBaudios", CatMovil.ultimaVelocidad(CatMovil.estado)).apply();
+                        // Se guarda la que ha contestado, para probarla primero la próxima vez
+                        prefs.edit().putInt("catBaudios", CatMovil.ultimaVelocidad(CatMovil.estado)).apply();
                         if ("AIRE".equals(pantalla)) mostrar("AIRE");
                     } else {
                         con.setEnabled(true);

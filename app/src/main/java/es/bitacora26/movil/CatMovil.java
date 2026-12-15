@@ -120,7 +120,7 @@ final class CatMovil {
     }
 
     /**
-     * Conecta con la emisora (en segundo plano: tarda). baudios = 0: busca la velocidad sola.
+     * Conecta con la emisora (en segundo plano: tarda). baudios = la que funcionó la última vez (0 = ninguna): se prueba primero.
      * Devuelve un texto con lo que ha pasado (null = bien).
      */
     static String conectar(Context c, String mod, int puerto, int baudios, java.util.function.Consumer<String> avance) {
@@ -135,11 +135,9 @@ final class CatMovil {
             PuertoSerie.usb = m;
             PuertoSerie.dispositivo = d;
             String com = "USB" + puerto;
-            int b = baudios;
-            if (b <= 0) {
-                long[] r = RigDirecto.buscarVelocidad(mod, com, avance);
-                b = (int) r[0];
-            }
+            // La velocidad la busca siempre sola, probando primero la que funcionó la última vez (así conecta enseguida)
+            long[] rv = RigDirecto.buscarVelocidad(mod, com, baudios, avance);
+            int b = (int) rv[0];
             if (avance != null) avance.accept("Conectando a " + b + " baudios…");
             RigDirecto r = RigDirecto.abrir(mod, com, b);
             r.alResponder(CatMovil::respuesta);
