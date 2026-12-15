@@ -2534,11 +2534,36 @@ public class MainActivity extends Activity {
         for (Object[] q : l) guardarQsoDigital(q);
     }
 
-    /** Guarda en Mi LOG como «Guardar contacto» (y de ahí al PC y a los servicios), con la hora del contacto en UTC. */
+    /**
+     * Antes de guardar un contacto FT8/FT4: nombre, QTH y locator como en «Contacto» y como DIGITALES del PC
+     * (primero los datos propios de Mi LOG; luego QRZ.com solo para lo que falte). El locator de la estación (4) se
+     * cambia por uno más largo solo si empieza igual.
+     */
     private void guardarQsoDigital(Object[] d) {
+        String call = (String) d[0];
+        String grid4 = ((String) d[1]).toUpperCase(Locale.ROOT);
+        fondo.execute(() -> {
+            String[] datos = {"", "", grid4};
+            java.util.function.BiConsumer<String[], Boolean> completar = (x, deQrz) -> {
+                if (x == null) return;
+                if (datos[0].isEmpty() && x[0] != null) datos[0] = x[0].trim().toUpperCase(Locale.ROOT);
+                if (datos[1].isEmpty() && x[1] != null) datos[1] = x[1].trim().toUpperCase(Locale.ROOT);
+                String g = x[2] == null ? "" : x[2].trim().toUpperCase(Locale.ROOT);
+                if (g.length() >= 4 && (datos[2].isEmpty() || (g.startsWith(datos[2]) && g.length() > datos[2].length()))) datos[2] = g;
+            };
+            try { completar.accept(db.datosDe(call), false); } catch (Exception ignored) { }   // primero los datos propios
+            if (datos[0].isEmpty() || datos[1].isEmpty() || datos[2].length() < 6) {
+                try { completar.accept(qrz.buscar(call), true); } catch (Exception ignored) { }   // luego QRZ.com, solo lo que falta
+            }
+            ui.post(() -> guardarQsoDigitalYa(d, datos));
+        });
+    }
+
+    /** Guarda en Mi LOG como «Guardar contacto» (y de ahí al PC y a los servicios), con la hora del contacto en UTC. */
+    private void guardarQsoDigitalYa(Object[] d, String[] datos) {
         Db.Qso q = new Db.Qso();
         q.indicativo = (String) d[0];
-        q.grid = ((String) d[1]).toUpperCase(Locale.ROOT);
+        q.grid = datos[2];
         q.rstS = (String) d[2];
         q.rstR = (String) d[3];
         long cuando = (Long) d[4], hz = (Long) d[5];
@@ -2551,7 +2576,7 @@ public class MainActivity extends Activity {
         String b = hz > 0 ? Frecuencia.banda(hz / 1_000_000.0) : null;
         q.banda = b == null ? "" : b;
         q.modo = ((digitales.GeneradorFtx.Modo) d[6]).name();
-        q.nombre = ""; q.qth = ""; q.comentario = "";
+        q.nombre = datos[0]; q.qth = datos[1]; q.comentario = "";
         q.operador = operador();
         String uuid = db.guardar(q);
         String op = operador();
