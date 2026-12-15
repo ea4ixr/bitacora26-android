@@ -11,6 +11,12 @@
     <!-- 0.36: escuchar el sonido de la emisora para FT8 y FT4 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- 0.36: seguir con la emisora y FT8 en segundo plano (aviso fijo «Bitácora 26 en el aire») -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="true"
@@ -43,6 +49,11 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/cables_emisora" />
         </activity>
+
+        <service
+            android:name=".ServicioEnElAire"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|microphone" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

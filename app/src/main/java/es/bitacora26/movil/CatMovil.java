@@ -176,6 +176,9 @@ final class CatMovil {
         if (r.length() < 2) return;
         String p = r.substring(0, 2).toUpperCase(Locale.ROOT);
         String carga = r.substring(2).replace(";", "");
+        if (p.equals("EX") && carga.startsWith("0811") && carga.length() >= 7) {
+            try { volumenDatos = Integer.parseInt(carga.substring(4, 7)); volumenDatosMs = System.currentTimeMillis(); } catch (Exception ignored) { }
+        }
         if (p.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }
         if (p.equals("PC")) {
             String d = carga.replaceAll("[^0-9]", "");
@@ -227,6 +230,46 @@ final class CatMovil {
         };
         if (pm == 0) return "Ese modo no se manda a la emisora.";
         return poner("Mode", pm);
+    }
+
+    /**
+     * Modo DATA (DATA-U) para FT8, como «Datos (DATA-U)» del PC: en los Yaesu modernos (FT-891, FT-991, FT-710, FTDX10, FTDX101)
+     * se manda la orden directa MD0C; y en las demás el modo de datos normal.
+     */
+    static String ponerModoDatos() {
+        String t = modelo.toUpperCase(Locale.ROOT).replace(" ", "").replace("-", "");
+        if (t.contains("FT891") || t.contains("FT991") || t.contains("FT710") || t.contains("FTDX10") || t.contains("FTDX101")) {
+            if (rig == null) return "La emisora no está conectada.";
+            orden("MD0C;");
+            return null;
+        }
+        return poner("Mode", RigDirecto.PM_DIG_U);
+    }
+
+    // ---------------- Volumen del sonido que sale de la emisora hacia el móvil (0.36) ----------------
+    // FT-891: menú 08-11 DATA OUT LEVEL (0-100), por CAT con la orden EX0811. EN PRUEBAS.
+    static volatile int volumenDatos = -1;
+    static volatile long volumenDatosMs = 0;
+
+    /** ¿Se puede cambiar por CAT el volumen de datos de esta emisora? */
+    static boolean volumenPorCat() { return rig != null && modelo.contains("FT-891"); }
+
+    static void ponerVolumenDatos(int v) {
+        v = Math.max(0, Math.min(100, v));
+        orden(String.format(Locale.ROOT, "EX0811%03d;", v));
+        volumenDatos = v;
+    }
+
+    /** Pregunta a la emisora el volumen de datos (la respuesta llega a «volumenDatos»). Devuelve -1 si no contesta. */
+    static int leerVolumenDatos() throws InterruptedException {
+        long desde = System.currentTimeMillis();
+        for (int i = 0; i < 3; i++) {
+            RigDirecto r = rig;
+            if (r == null) return -1;
+            try { r.pregunta("EX0811;"); } catch (Exception ignored) { }
+            for (int k = 0; k < 12; k++) { Thread.sleep(100); if (volumenDatosMs > desde) return volumenDatos; }
+        }
+        return -1;
     }
 
     static String ptt(boolean tx) { return poner("Tx", tx ? RigDirecto.PM_TX : RigDirecto.PM_RX); }

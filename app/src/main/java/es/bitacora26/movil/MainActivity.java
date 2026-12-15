@@ -15,6 +15,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.text.Editable;
@@ -115,6 +116,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        actual = this;
         db = new Db(this);
         prefs = getSharedPreferences("bitacora26", MODE_PRIVATE);
         nube = new Nube(prefs, db);
@@ -162,6 +164,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (actual == this) actual = null;
         if (onAir) { String c = cuentaOnAir; hiloCluster.execute(() -> nube.offAir(c)); }
         super.onDestroy();
     }
@@ -188,13 +191,14 @@ public class MainActivity extends Activity {
         super.onPause();
         if (aireEnMarcha) pararAire();   // con la app en segundo plano no se gastan datos ni batería
         soltarPtt();   // si estaba transmitiendo con el PTT del móvil, deja de transmitir
-        if (digEscuchando()) pararDig();   // FT8: con la app en segundo plano no se escucha
+        // FT8 y la emisora siguen funcionando en segundo plano (ServicioEnElAire, 0.36)
         ui.removeCallbacks(latido);
         ui.removeCallbacks(syncPeriodica);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        actual = this;
         ui.removeCallbacks(latido);
         ui.post(latido);
         mirarActualizacion(false);
@@ -443,7 +447,8 @@ public class MainActivity extends Activity {
         catFrec = null; catModo = null; catEstado = null; catVfo = null; catTx = null; catPtt = null;
         digCascada = null; digLista = null; digReloj = null; digNivel = null; digNivelTxt = null; digPeriodo = null; digEstadoTxt = null;
         ui.removeCallbacks(refrescoDig);
-        if (digEscuchando() && !("AIRE".equals(p) && "DIGITALES".equals(prefs.getString("aireVista", "")))) pararDig();   // al salir de FT8 se deja de escuchar
+        if (!("AIRE".equals(p) && "DIGITALES".equals(prefs.getString("aireVista", ""))))
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // sigue escuchando, pero la pantalla ya se puede apagar
         soltarPtt();
         ui.removeCallbacks(refrescoCat);
         pantalla = p;
@@ -1610,6 +1615,7 @@ public class MainActivity extends Activity {
                     if (error == null) {
                         // Se guarda la que ha contestado, para probarla primero la próxima vez
                         prefs.edit().putInt("catBaudios", CatMovil.ultimaVelocidad(CatMovil.estado)).apply();
+                        ServicioEnElAire.actualizar(this, digEscuchando());   // la emisora sigue conectada en segundo plano
                         if ("AIRE".equals(pantalla)) mostrar("AIRE");
                     } else {
                         con.setEnabled(true);
@@ -1789,7 +1795,7 @@ public class MainActivity extends Activity {
 
         Button desc = boton("Desconectar la emisora", TARJETA, GRIS);
         desc.setBackground(fondo(TARJETA, BORDE, 12));
-        desc.setOnClickListener(v -> { soltarPtt(); hiloCat.execute(() -> { CatMovil.desconectar(); ui.post(() -> { if ("AIRE".equals(pantalla)) mostrar("AIRE"); }); }); });
+        desc.setOnClickListener(v -> { soltarPtt(); hiloCat.execute(() -> { CatMovil.desconectar(); ui.post(() -> { ServicioEnElAire.actualizar(this, digEscuchando()); if ("AIRE".equals(pantalla)) mostrar("AIRE"); }); }); });
         contenido.addView(desc, separado(18));
         verRegistroCat();
 
@@ -1959,13 +1965,15 @@ public class MainActivity extends Activity {
     static final String[][] FREC_FT4 = {{"80m", "3575000"}, {"40m", "7047500"}, {"30m", "10140000"}, {"20m", "14080000"},
             {"17m", "18104000"}, {"15m", "21140000"}, {"12m", "24919000"}, {"10m", "28180000"}, {"6m", "50318000"}, {"2m", "144170000"}};
 
-    private digitales.MotorDigitales digMotor;
-    private volatile long digDesfase = 0;          // lo que hay que sumar al reloj del móvil (por la hora de internet)
-    private volatile String digRelojTexto = "Mirando la hora exacta…";
-    private volatile long digRelojMs = 0;
-    private final List<LineaDig> digLineas = new ArrayList<>();
-    private volatile double digNivelDb = 0;
-    private volatile String digEstado = "";
+    // Lo de FT8 es «static»: sigue escuchando aunque Android cierre y vuelva a abrir la pantalla de la app (0.36)
+    private static digitales.MotorDigitales digMotor;
+    private static volatile long digDesfase = 0;          // lo que hay que sumar al reloj del móvil (por la hora de internet)
+    private static volatile String digRelojTexto = "Mirando la hora exacta…";
+    private static volatile long digRelojMs = 0;
+    private static final List<LineaDig> digLineas = new ArrayList<>();
+    private static volatile double digNivelDb = 0;
+    private static volatile String digEstado = "";
+    private static volatile MainActivity actual;          // la pantalla de la app que se ve ahora (o null)
     private CascadaVista digCascada;
     private LinearLayout digLista;
     private TextView digReloj, digNivelTxt, digEstadoTxt;
@@ -1975,7 +1983,7 @@ public class MainActivity extends Activity {
         return "FT4".equals(prefs.getString("digModo", "FT8")) ? digitales.GeneradorFtx.Modo.FT4 : digitales.GeneradorFtx.Modo.FT8;
     }
 
-    private boolean digEscuchando() { return digMotor != null && digMotor.enMarcha(); }
+    private static boolean digEscuchando() { return digMotor != null && digMotor.enMarcha(); }
 
     @Override public void onRequestPermissionsResult(int codigo, String[] permisos, int[] respuestas) {
         super.onRequestPermissionsResult(codigo, permisos, respuestas);
@@ -2051,6 +2059,31 @@ public class MainActivity extends Activity {
         digNivelTxt.setPadding(dp(8), 0, 0, 0);
         fn.addView(digNivelTxt, new LinearLayout.LayoutParams(dp(90), -2));
         ts.addView(fn, separado(8));
+        // Volumen del sonido de la emisora, por CAT (FT-891: menú 08-11 DATA OUT LEVEL). Lo arregla antes de que se corte.
+        digVolAuto = prefs.getBoolean("digVolAuto", false);
+        if (CatMovil.volumenPorCat()) {
+            LinearLayout fvol = new LinearLayout(this);
+            fvol.setOrientation(LinearLayout.HORIZONTAL);
+            fvol.setGravity(Gravity.CENTER_VERTICAL);
+            Button bajar = ficha("−", false), subir = ficha("+", false), auto = ficha(digVolAuto ? "AUTO ●" : "AUTO", digVolAuto);
+            TextView valor = texto("Volumen …", 14, TEXTO, true);
+            valor.setGravity(Gravity.CENTER);
+            bajar.setOnClickListener(v -> cambiarVolumenDig(-5, valor));
+            subir.setOnClickListener(v -> cambiarVolumenDig(5, valor));
+            auto.setOnClickListener(v -> { prefs.edit().putBoolean("digVolAuto", !digVolAuto).apply(); mostrar("AIRE"); });
+            fvol.addView(bajar, new LinearLayout.LayoutParams(dp(52), dp(44)));
+            fvol.addView(valor, new LinearLayout.LayoutParams(0, -2, 1));
+            fvol.addView(subir, new LinearLayout.LayoutParams(dp(52), dp(44)));
+            LinearLayout.LayoutParams pa = new LinearLayout.LayoutParams(dp(92), dp(44));
+            pa.leftMargin = dp(8);
+            fvol.addView(auto, pa);
+            ts.addView(fvol, separado(8));
+            ts.addView(texto(digVolAuto ? "AUTO: al final de cada periodo la app sube o baja el volumen de la emisora (menú 08-11 DATA OUT LEVEL) para dejarlo en BIEN."
+                    : "Sube o baja el volumen de la emisora (menú 08-11 DATA OUT LEVEL). Con AUTO lo hace sola.", 11, GRIS, false));
+            hiloCat.execute(() -> {
+                try { int v = CatMovil.leerVolumenDatos(); ui.post(() -> valor.setText(v < 0 ? "Volumen ?" : "Volumen " + v)); } catch (InterruptedException ignored) { }
+            });
+        }
         Button esc = boton(digEscuchando() ? "PARAR" : "ESCUCHAR", digEscuchando() ? TARJETA : VERDE, digEscuchando() ? TEXTO : OSCURO);
         if (digEscuchando()) esc.setBackground(fondo(TARJETA, BORDE, 14));
         esc.setOnClickListener(v -> {
@@ -2073,11 +2106,11 @@ public class MainActivity extends Activity {
             if (!CatMovil.abierta()) { Toast.makeText(this, "Conecta la emisora (Emisora) o pon tú la frecuencia en la emisora.", Toast.LENGTH_LONG).show(); return; }
             for (String[] t : tabla) if (t[0].equals(b)) {
                 long hz = Long.parseLong(t[1]);
-                catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModo("USB"); return e; });
+                catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModoDatos(); return e; });
             }
             ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
         }));
-        contenido.addView(texto(fAhora > 0 ? "Emisora en " + frecCat(fAhora) + " " + CatMovil.modoTexto(CatMovil.modoPm())
+        contenido.addView(texto(fAhora > 0 ? "Emisora en " + frecCat(fAhora) + " " + CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA")
                 : "Sin la emisora conectada, la frecuencia la pones tú en la emisora.", 12, GRIS, false), separado(4));
 
         // Cascada y periodo
@@ -2136,8 +2169,8 @@ public class MainActivity extends Activity {
         });
     }
 
-    private final digitales.MotorDigitales.Oyente oyenteDig = new digitales.MotorDigitales.Oyente() {
-        @Override public void lineaCascada(float[] db, double hz) { CascadaVista c = digCascada; if (c != null) c.anadir(db, hz); }
+    private static final digitales.MotorDigitales.Oyente oyenteDig = new digitales.MotorDigitales.Oyente() {
+        @Override public void lineaCascada(float[] db, double hz) { MainActivity a = actual; CascadaVista c = a == null ? null : a.digCascada; if (c != null) c.anadir(db, hz); }
         @Override public void nivel(double db) { digNivelDb = db; }
         @Override public void estado(String t) { digEstado = t; }
         @Override public void resultados(long inicio, digitales.GeneradorFtx.Modo m, List<digitales.DescodificadorFt8.Resultado> r, long ms) {
@@ -2145,14 +2178,16 @@ public class MainActivity extends Activity {
             for (digitales.DescodificadorFt8.Resultado x : r) nuevas.add(new LineaDig(inicio, x.snr(), x.dt(), x.frecuencia(), x.mensaje(), m));
             double[] marcas = new double[r.size()];
             for (int i = 0; i < marcas.length; i++) marcas[i] = r.get(i).frecuencia();
-            ui.post(() -> {
-                synchronized (digLineas) {
-                    digLineas.addAll(0, nuevas);
-                    if (digLineas.size() > 400) digLineas.subList(400, digLineas.size()).clear();
-                }
-                digEstado = r.size() + " mensajes · descodificado en " + String.format(Locale.ROOT, "%.1f", ms / 1000.0) + " s";
-                if (digCascada != null) digCascada.ponerMarcas(marcas);
-                pintarDig();
+            synchronized (digLineas) {
+                digLineas.addAll(0, nuevas);
+                if (digLineas.size() > 400) digLineas.subList(400, digLineas.size()).clear();
+            }
+            digEstado = r.size() + " mensajes · descodificado en " + String.format(Locale.ROOT, "%.1f", ms / 1000.0) + " s";
+            volumenAuto(m);   // 0.36: si está en AUTO, ajusta el volumen de la emisora por CAT
+            MainActivity a = actual;
+            if (a != null) a.ui.post(() -> {
+                if (a.digCascada != null) a.digCascada.ponerMarcas(marcas);
+                a.pintarDig();
             });
         }
     };
@@ -2169,13 +2204,61 @@ public class MainActivity extends Activity {
             digMotor.arrancar(f);
             digComo = f.como;
             digEstado = "Escuchando (" + f.como + "). Los mensajes salen al acabar cada periodo.";
-            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // con la pantalla apagada Android corta el sonido
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 78);   // el aviso «Bitácora 26 en el aire»
+            ServicioEnElAire.actualizar(this, true);   // sigue escuchando con la app en segundo plano o la pantalla apagada
         } catch (Exception e) {
             digEstado = "No se puede escuchar: " + e.getMessage();
         }
     }
 
-    private volatile String digComo = "";
+    private static volatile String digComo = "";
+    private static volatile boolean digVolAuto = false;
+    private static volatile boolean digCortado = false;   // el último periodo llegó cortado (demasiado alto)
+
+    /** A mano: sube o baja 5 el volumen de datos de la emisora. */
+    private void cambiarVolumenDig(int paso, TextView valor) {
+        hiloCat.execute(() -> {
+            try {
+                int v = CatMovil.volumenDatos >= 0 ? CatMovil.volumenDatos : CatMovil.leerVolumenDatos();
+                if (v < 0) { ui.post(() -> Toast.makeText(this, "La emisora no dice su volumen de datos.", Toast.LENGTH_LONG).show()); return; }
+                int n = Math.max(0, Math.min(100, v + paso));
+                CatMovil.ponerVolumenDatos(n);
+                CatMovil.registro("Volumen de datos (08-11): " + v + " → " + n + " (a mano)");
+                ui.post(() -> valor.setText("Volumen " + n));
+            } catch (InterruptedException ignored) { }
+        });
+    }
+
+    /**
+     * AUTO: al final de cada periodo mira el sonido y, si hace falta, cambia el volumen de datos de la emisora
+     * para que quede en BIEN (sin cortarse). Nunca mientras transmite.
+     */
+    private static void volumenAuto(digitales.GeneradorFtx.Modo m) {
+        float[] a = digMotor == null ? null : digMotor.audioUltimoPeriodo();
+        if (a == null) return;
+        double s2 = 0; int cortadas = 0, n = 0;
+        for (float x : a) { if (x == 0) continue; s2 += x * (double) x; n++; if (Math.abs(x) >= 32000) cortadas++; }
+        if (n < 1000) return;
+        double rms = Math.sqrt(s2 / n);
+        digCortado = cortadas > 0;
+        if (!digVolAuto || !CatMovil.volumenPorCat() || CatMovil.transmite()) return;
+        try {
+            int v = CatMovil.volumenDatos >= 0 ? CatMovil.volumenDatos : CatMovil.leerVolumenDatos();
+            if (v < 0) return;
+            int nv = v;
+            if (cortadas > 0) nv = Math.min(v - 5, (int) Math.round(v * 0.6));               // se corta: bajar bastante
+            else if (rms > 6000) nv = Math.min(v - 2, (int) Math.round(v * 3000 / rms));      // alto
+            else if (rms < 1200) nv = Math.max(v + 2, Math.min(v + 15, (int) Math.round(v * 3000 / rms)));   // bajo
+            nv = Math.max(1, Math.min(100, nv));
+            if (nv != v) {
+                CatMovil.ponerVolumenDatos(nv);
+                CatMovil.registro(String.format(Locale.ROOT, "Volumen de datos (08-11) AUTO: %d → %d (nivel %.0f, cortadas %d)", v, nv, rms, cortadas));
+                digEstado += " · volumen " + v + " → " + nv;
+            }
+        } catch (InterruptedException ignored) { }
+    }
 
     /** Guarda el sonido del último periodo (lo mismo que ha mirado el descodificador) en un WAV y lo comparte, para revisarlo. */
     private void enviarAudioDig() {
@@ -2213,6 +2296,7 @@ public class MainActivity extends Activity {
         if (digMotor != null) digMotor.parar();
         digEstado = "Parado";
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        ServicioEnElAire.actualizar(this, false);
     }
 
     private final Runnable refrescoDig = new Runnable() {
@@ -2224,8 +2308,10 @@ public class MainActivity extends Activity {
             if (digNivel != null) {
                 int n = (int) Math.max(0, Math.min(90, digNivelDb));
                 digNivel.setProgress(digEscuchando() ? n : 0);
-                digNivelTxt.setText(!digEscuchando() ? "" : n < 20 ? "BAJO" : n > 75 ? "ALTO" : "BIEN");
-                digNivelTxt.setTextColor(n < 20 || n > 75 ? NARANJA : VERDE);
+                // BIEN: ni bajo ni tan alto que se corte (nivel parecido al «Audio» de DIGITALES del PC)
+                String t = !digEscuchando() ? "" : digCortado ? "CORTADO" : n < 50 ? "BAJO" : n > 76 ? "ALTO" : "BIEN";
+                digNivelTxt.setText(t);
+                digNivelTxt.setTextColor("BIEN".equals(t) ? VERDE : digCortado ? ROJO : NARANJA);
             }
             if (digEstadoTxt != null) digEstadoTxt.setText(digEstado);
             ui.postDelayed(this, 250);
