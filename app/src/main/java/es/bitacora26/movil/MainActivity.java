@@ -2072,6 +2072,7 @@ public class MainActivity extends Activity {
             bajar.setOnClickListener(v -> cambiarVolumenDig(-1, valor));
             subir.setOnClickListener(v -> cambiarVolumenDig(1, valor));
             digVolTxt = valor;
+            valor.setOnClickListener(v -> escribirVolumenDig(valor));   // tocar el número: escribirlo (de 5 a 50 de golpe)
             auto.setOnClickListener(v -> { prefs.edit().putBoolean("digVolAuto", !digVolAuto).apply(); mostrar("AIRE"); });
             fvol.addView(bajar, new LinearLayout.LayoutParams(dp(52), dp(44)));
             fvol.addView(valor, new LinearLayout.LayoutParams(0, -2, 1));
@@ -2080,8 +2081,8 @@ public class MainActivity extends Activity {
             pa.leftMargin = dp(8);
             fvol.addView(auto, pa);
             ts.addView(fvol, separado(8));
-            ts.addView(texto(digVolAuto ? "AUTO: al final de cada periodo la app sube o baja el volumen de la emisora (menú 08-11 DATA OUT LEVEL) para dejarlo en BIEN."
-                    : "Sube o baja el volumen de la emisora (menú 08-11 DATA OUT LEVEL). Con AUTO lo hace sola.", 11, GRIS, false));
+            ts.addView(texto(digVolAuto ? "AUTO: cada segundo y medio la app sube o baja el volumen de la emisora (menú 08-11 DATA OUT LEVEL) para dejarlo en BIEN."
+                    : "Volumen de la emisora (menú 08-11 DATA OUT LEVEL): − y + de 1 en 1; toca el número para escribirlo. Con AUTO lo hace sola.", 11, GRIS, false));
             hiloCat.execute(() -> {
                 try { int v = CatMovil.leerVolumenDatos(); ui.post(() -> valor.setText(v < 0 ? "Volumen ?" : "Volumen " + v)); } catch (InterruptedException ignored) { }
             });
@@ -2093,6 +2094,19 @@ public class MainActivity extends Activity {
             mostrar("AIRE");
         });
         ts.addView(esc, separado(8));
+        // Oír por el móvil (nunca por la tarjeta USB: eso iría a la emisora)
+        boolean oir = prefs.getBoolean("digOir", false);
+        Button bOir = ficha(oir ? "Oír por el móvil ●" : "Oír por el móvil", oir);
+        bOir.setTextSize(13);
+        bOir.setOnClickListener(v -> {
+            boolean nuevo = !prefs.getBoolean("digOir", false);
+            prefs.edit().putBoolean("digOir", nuevo).apply();
+            if (!nuevo) AltavozMovil.apagar();
+            else if (digEscuchando()) try { AltavozMovil.encender(this); } catch (Exception x) { Toast.makeText(this, "No se puede: " + x.getMessage(), Toast.LENGTH_LONG).show(); }
+            mostrar("AIRE");
+        });
+        ts.addView(bOir, separado(6));
+        if (oir) ts.addView(texto("Suena por el altavoz del móvil (o sus auriculares). El volumen, con los botones de volumen del móvil.", 11, GRIS, false));
         digEstadoTxt = texto(digEstado, 12, NARANJA, false);
         ts.addView(digEstadoTxt);
         contenido.addView(ts, separado(10));
@@ -2205,6 +2219,7 @@ public class MainActivity extends Activity {
             digMotor.ponerModo(modoDig());
             digMotor.arrancar(f);
             FuenteAndroid.medidaYEmpezar();
+            if (prefs.getBoolean("digOir", false)) try { AltavozMovil.encender(this); } catch (Exception x) { CatMovil.registro("Oír por el móvil: " + x.getMessage()); }
             int sesion = ++digSesion;
             Thread vigila = new Thread(() -> {   // volumen AUTO: cada 1,5 s, mientras se escucha (también en segundo plano)
                 while (digEscuchando() && sesion == digSesion) {
@@ -2232,19 +2247,43 @@ public class MainActivity extends Activity {
 
     private TextView digVolTxt;   // «Volumen N» en pantalla (se refresca solo, también cuando lo cambia AUTO)
 
-    /** A mano: sube o baja el volumen de datos de la emisora: de 1 en 1 hasta 10 y de 5 en 5 por encima. */
+    /** A mano: sube o baja 1 el volumen de datos de la emisora. */
     private void cambiarVolumenDig(int sentido, TextView valor) {
         hiloCat.execute(() -> {
             try {
                 int v = CatMovil.volumenDatos >= 0 ? CatMovil.volumenDatos : CatMovil.leerVolumenDatos();
                 if (v < 0) { ui.post(() -> Toast.makeText(this, "La emisora no dice su volumen de datos.", Toast.LENGTH_LONG).show()); return; }
-                int paso = (sentido > 0 ? v >= 10 : v > 10) ? 5 : 1;
-                int n = Math.max(0, Math.min(100, v + sentido * paso));
+                int n = Math.max(0, Math.min(100, v + sentido));   // siempre de 1 en 1 (para escribir otro número: tocar el número)
                 CatMovil.ponerVolumenDatos(n);
                 CatMovil.registro("Volumen de datos (08-11): " + v + " → " + n + " (a mano)");
                 ui.post(() -> valor.setText("Volumen " + n));
             } catch (InterruptedException ignored) { }
         });
+    }
+
+    /** Escribir el volumen de datos a mano (0-100). */
+    private void escribirVolumenDig(TextView valor) {
+        EditText e = campo(CatMovil.volumenDatos >= 0 ? String.valueOf(CatMovil.volumenDatos) : "", false, 22);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
+        if (CatMovil.volumenDatos >= 0) e.setText(String.valueOf(CatMovil.volumenDatos));
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(e);
+        new AlertDialog.Builder(this).setTitle("Volumen de la emisora (0 a 100)").setView(f)
+                .setPositiveButton("Poner", (d, w) -> {
+                    int n;
+                    try { n = Integer.parseInt(e.getText().toString().trim()); } catch (Exception x) { n = -1; }
+                    if (n < 0 || n > 100) { Toast.makeText(this, "Escribe un número de 0 a 100.", Toast.LENGTH_LONG).show(); return; }
+                    int fn = n;
+                    hiloCat.execute(() -> {
+                        int antes = CatMovil.volumenDatos;
+                        CatMovil.ponerVolumenDatos(fn);
+                        CatMovil.registro("Volumen de datos (08-11): " + antes + " → " + fn + " (escrito a mano)");
+                        ui.post(() -> valor.setText("Volumen " + fn));
+                    });
+                })
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /**
@@ -2324,6 +2363,7 @@ public class MainActivity extends Activity {
 
     private void pararDig() {
         if (digMotor != null) digMotor.parar();
+        AltavozMovil.apagar();
         digEstado = "Parado";
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ServicioEnElAire.actualizar(this, false);
