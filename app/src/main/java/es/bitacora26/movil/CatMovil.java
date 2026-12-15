@@ -299,7 +299,7 @@ final class CatMovil {
         return null;
     }
 
-    static void ponerPotencia(int w) { orden(String.format(Locale.ROOT, "PC%03d;", w)); }
+    static void ponerPotencia(int w) { orden(String.format(Locale.ROOT, "PC%03d;", w)); potencia = w; }
 
     static int leerPotencia() throws InterruptedException {
         long desde = System.currentTimeMillis();

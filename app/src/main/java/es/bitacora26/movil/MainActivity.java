@@ -1468,6 +1468,27 @@ public class MainActivity extends Activity {
         t.addView(texto("El botón ON AIR está en la pestaña Contacto, al lado de HF y CB.", 13, GRIS, false));
         contenido.addView(t, separado(8));
 
+        // 0.36: con la emisora conectada o escuchando FT8, siempre a mano: desconectar la emisora y cerrar todo
+        if (CatMovil.abierta() || digEscuchando()) {
+            LinearLayout fila = new LinearLayout(this);
+            fila.setOrientation(LinearLayout.HORIZONTAL);
+            if (CatMovil.abierta()) {
+                Button d = boton("Desconectar emisora", TARJETA, TEXTO);
+                d.setTextSize(13);
+                d.setBackground(fondo(TARJETA, BORDE, 12));
+                d.setOnClickListener(v -> { soltarPtt(); hiloCat.execute(() -> { CatMovil.desconectar(); ui.post(() -> { ServicioEnElAire.actualizar(this, digEscuchando()); mostrar("AIRE"); }); }); });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
+                p.rightMargin = dp(8);
+                fila.addView(d, p);
+            }
+            Button c = boton("Cerrar todo", Color.rgb(60, 30, 32), Color.rgb(255, 190, 185));
+            c.setTextSize(13);
+            c.setBackground(fondo(Color.rgb(60, 30, 32), ROJO, 12));
+            c.setOnClickListener(v -> cerrarTodo(this));
+            fila.addView(c, new LinearLayout.LayoutParams(0, dp(48), 1));
+            contenido.addView(fila, separado(4));
+        }
+
         // Clúster o Propagación
         String vista = prefs.getString("aireVista", "CLUSTER");
         LinearLayout cambio = new LinearLayout(this);
@@ -1717,7 +1738,11 @@ public class MainActivity extends Activity {
         String bandaAhora = Frecuencia.banda(CatMovil.frecuencia() / 1_000_000.0);
         contenido.addView(fichas(BANDAS_HF, bandaAhora == null ? "" : bandaAhora, this::bandaCat));
         contenido.addView(rotulo("MODO"));
-        contenido.addView(fichas(CAT_MODOS, CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA"), m -> catOrden(() -> CatMovil.ponerModo(m))));
+        contenido.addView(fichas(CAT_MODOS, CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA"), m -> {
+            catOrden(() -> m.equals("DATA") ? CatMovil.ponerModoDatos() : CatMovil.ponerModo(m));
+            // se vuelve a pintar para que se marque el modo que tiene ahora la emisora (antes se quedaba marcado el de antes)
+            ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && catFrec != null) mostrar("AIRE"); }, 700);
+        }));
 
         // VFO y SPLIT
         contenido.addView(rotulo("VFO"));
@@ -1753,7 +1778,7 @@ public class MainActivity extends Activity {
             LinearLayout fp = new LinearLayout(this);
             fp.setOrientation(LinearLayout.HORIZONTAL);
             fp.setGravity(Gravity.CENTER_VERTICAL);
-            TextView vatios = texto("… W", 15, TEXTO, true);
+            TextView vatios = texto(CatMovil.potencia >= 0 ? CatMovil.potencia + " W" : "… W", 15, TEXTO, true);
             android.widget.SeekBar barra = new android.widget.SeekBar(this);
             barra.setMax(rango[1] - rango[0]);
             barra.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
@@ -1761,13 +1786,19 @@ public class MainActivity extends Activity {
                 public void onStartTrackingTouch(android.widget.SeekBar s) { }
                 public void onStopTrackingTouch(android.widget.SeekBar s) { int w = s.getProgress() + rango[0]; hiloCat.execute(() -> CatMovil.ponerPotencia(w)); }
             });
+            if (CatMovil.potencia >= 0) barra.setProgress(Math.max(0, CatMovil.potencia - rango[0]));   // la última conocida, ya mismo
             fp.addView(barra, new LinearLayout.LayoutParams(0, dp(44), 1));
             fp.addView(vatios, new LinearLayout.LayoutParams(dp(70), -2));
             contenido.addView(fp);
             hiloCat.execute(() -> {   // la potencia que tiene ahora la emisora
                 try {
                     int w = CatMovil.leerPotencia();
-                    ui.post(() -> { if (w >= 0) barra.setProgress(Math.max(0, w - rango[0])); else vatios.setText("? W"); });
+                    CatMovil.registro(w >= 0 ? "Potencia leída: " + w + " W" : "La emisora no ha dicho su potencia (PC;)");
+                    ui.post(() -> {
+                        // el número se pone siempre aquí (si la barra no se mueve, Android no avisa y se quedaba en «… W»)
+                        if (w >= 0) { barra.setProgress(Math.max(0, w - rango[0])); vatios.setText(w + " W"); }
+                        else if (CatMovil.potencia < 0) vatios.setText("? W");
+                    });
                 } catch (InterruptedException ignored) { }
             });
         }
@@ -1982,6 +2013,19 @@ public class MainActivity extends Activity {
 
     private digitales.GeneradorFtx.Modo modoDig() {
         return "FT4".equals(prefs.getString("digModo", "FT8")) ? digitales.GeneradorFtx.Modo.FT4 : digitales.GeneradorFtx.Modo.FT8;
+    }
+
+    /** «Cerrar todo» (aquí y en el aviso): deja de escuchar, deja de transmitir, desconecta la emisora y cierra la app. */
+    static void cerrarTodo(Context c) {
+        if (digMotor != null) digMotor.parar();
+        AltavozMovil.apagar();
+        digEstado = "Parado";
+        Thread t = new Thread(() -> { CatMovil.desconectar(); }, "CerrarTodo");   // desconectar ya pone la emisora en recepción
+        t.start();
+        try { t.join(1500); } catch (InterruptedException ignored) { }
+        c.stopService(new Intent(c, ServicioEnElAire.class));
+        MainActivity a = actual;
+        if (a != null) a.finishAndRemoveTask();
     }
 
     private static boolean digEscuchando() { return digMotor != null && digMotor.enMarcha(); }

@@ -36,6 +36,11 @@ public class ServicioEnElAire extends Service {
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
+        if (i != null && "CERRAR".equals(i.getAction())) {   // botón «Cerrar todo» del aviso
+            MainActivity.cerrarTodo(this);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         boolean escuchando = i != null && i.getBooleanExtra("escuchando", false);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CANAL) == null)
@@ -46,7 +51,11 @@ public class ServicioEnElAire extends Service {
                 + (escuchando ? (CatMovil.abierta() ? " · " : "") + "escuchando FT8/FT4" : "");
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CANAL) : new Notification.Builder(this);
         Notification n = nb.setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Bitácora 26 en el aire").setContentText(texto)
-                .setContentIntent(pi).setOngoing(true).build();
+                .setContentIntent(pi).setOngoing(true)
+                .addAction(new Notification.Action.Builder(null, "Cerrar todo",
+                        PendingIntent.getService(this, 1, new Intent(this, ServicioEnElAire.class).setAction("CERRAR"),
+                                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build())
+                .build();
         int tipos = 0;
         if (Build.VERSION.SDK_INT >= 29) {
             tipos = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
