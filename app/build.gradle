@@ -10,8 +10,8 @@ android {
         applicationId 'es.bitacora26.movil'
         minSdk 24
         targetSdk 34
-        versionCode 34
-        versionName '0.34'
+        versionCode 35
+        versionName '0.35'
     }
 
     signingConfigs {
@@ -41,4 +41,5 @@ dependencies {
     implementation 'androidx.core:core:1.13.1'
     implementation 'org.osmdroid:osmdroid-android:6.1.18'   // mapa de OpenStreetMap
     implementation 'com.tom-roush:pdfbox-android:2.0.27.0'   // diplomas en PDF (solo generar, con el diseño del PC)
+    implementation 'com.github.mik3y:usb-serial-for-android:3.8.1'   // 0.35: cable USB de la emisora (CAT)
 }

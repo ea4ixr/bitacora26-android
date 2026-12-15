@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.34";
+    static final String VERSION = "0.35";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -187,6 +187,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         if (aireEnMarcha) pararAire();   // con la app en segundo plano no se gastan datos ni batería
+        soltarPtt();   // si estaba transmitiendo con el PTT del móvil, deja de transmitir
         ui.removeCallbacks(latido);
         ui.removeCallbacks(syncPeriodica);
     }
@@ -438,6 +439,9 @@ public class MainActivity extends Activity {
         if (!"AIRE".equals(p) && aireEnMarcha) pararAire();   // al salir de «En el aire» se cierran el clúster y PSK Reporter
         listaCluster = null; pestanasCluster = null; estadoCluster = null; pieCluster = null;
         tablaProp = null; mapaProp = null; lPsk = null; lClu = null; lPrev = null;
+        catFrec = null; catModo = null; catEstado = null; catVfo = null; catTx = null; catPtt = null;
+        soltarPtt();
+        ui.removeCallbacks(refrescoCat);
         pantalla = p;
         marco.removeAllViews();
         mapa = null;
@@ -719,6 +723,7 @@ public class MainActivity extends Activity {
                 if (!cb && b != null && !"CB".equals(b) && !b.equals(bandaSel)) { bandaSel = b; repintar[0].run(); }
             }
         });
+        if (!cb) barraCatContacto(frec, repintar[0]);   // 0.35: con la emisora conectada por el cable
 
         LinearLayout rst = new LinearLayout(this);
         rst.setOrientation(LinearLayout.HORIZONTAL);
@@ -1458,7 +1463,7 @@ public class MainActivity extends Activity {
         LinearLayout cambio = new LinearLayout(this);
         cambio.setOrientation(LinearLayout.HORIZONTAL);
         cambio.setBaselineAligned(false);
-        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propagación"}}) {
+        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propagación"}, {"EMISORA", "Emisora"}}) {
             Button b = ficha(v[1], v[0].equals(vista));
             b.setOnClickListener(x -> { prefs.edit().putString("aireVista", v[0]).apply(); mostrar("AIRE"); });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
@@ -1467,12 +1472,480 @@ public class MainActivity extends Activity {
         }
         contenido.addView(cambio, separado(12));
 
+        if ("EMISORA".equals(vista)) {
+            if (aireEnMarcha) pararAire();   // la emisora no necesita el clúster ni PSK Reporter
+            pantallaEmisora();
+            return;
+        }
         if ("PROPAGACION".equals(vista)) pantallaPropagacion(); else pantallaCluster();
         arrancarAire();
 
-        TextView n = texto("En las siguientes versiones de la app llegan aquí: tu emisora por cable USB, y FT8 y FT4.", 13, GRIS, false);
+        TextView n = texto("En las siguientes versiones de la app llegan aquí: FT8 y FT4 con tu emisora.", 13, GRIS, false);
         n.setPadding(0, dp(18), 0, 0);
         contenido.addView(n);
+    }
+
+    // ------------------------------------------------------------------ EN EL AIRE: Emisora (CAT por el cable USB, 0.35)
+
+    private final java.util.concurrent.ExecutorService hiloCat = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private TextView catFrec, catModo, catEstado, catVfo, catTx;
+    private Button catPtt;
+    private volatile boolean pttPulsado = false;
+    private android.content.BroadcastReceiver permisoUsb;
+
+    static final String[][] CAT_PASOS = {{"10", "10 Hz"}, {"100", "100 Hz"}, {"1000", "1 kHz"}, {"5000", "5 kHz"}, {"10000", "10 kHz"}};
+    static final String[] CAT_MODOS = {"LSB", "USB", "CW", "AM", "FM", "DATA"};
+    static final Map<String, Long> CAT_BANDA_INICIO = new HashMap<>();
+    static {
+        String[] b = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm"};
+        long[] f = {1_840_000, 3_700_000, 5_354_000, 7_100_000, 10_120_000, 14_200_000, 18_130_000, 21_250_000, 24_950_000, 28_500_000, 50_150_000, 145_500_000, 433_500_000};
+        for (int i = 0; i < b.length; i++) CAT_BANDA_INICIO.put(b[i], f[i]);
+    }
+
+    /** Frecuencia como la ve el radioaficionado: 14.074.000 */
+    static String frecCat(long hz) {
+        if (hz <= 0) return "—";
+        long m = hz / 1_000_000, r = hz % 1_000_000;
+        return String.format(Locale.ROOT, "%d.%03d.%03d", m, r / 1000, r % 1000);
+    }
+
+    /** El aviso de Android de «¿Dejar que Bitácora 26 use el cable?»: al contestar, se vuelve a pintar la pantalla. */
+    private void escucharPermisoUsb() {
+        if (permisoUsb != null) return;
+        permisoUsb = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                boolean si = i.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                CatMovil.registro(si ? "Permiso del cable USB: aceptado" : "Permiso del cable USB: no aceptado");
+                if ("AIRE".equals(pantalla)) mostrar("AIRE");
+            }
+        };
+        androidx.core.content.ContextCompat.registerReceiver(this, permisoUsb, new android.content.IntentFilter(CatMovil.PERMISO),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    private void pantallaEmisora() {
+        escucharPermisoUsb();
+        if (CatMovil.abierta()) pantallaEmisoraConectada(); else pantallaConectarEmisora();
+    }
+
+    private void pantallaConectarEmisora() {
+        LinearLayout t = tarjeta();
+        t.addView(texto("Conectar la emisora", 18, NARANJA, true));
+        t.addView(texto("Enchufa el cable USB de la emisora al móvil o la tablet (con un adaptador OTG si hace falta).", 13, GRIS, false));
+        android.hardware.usb.UsbDevice d = CatMovil.cableEnchufado(this);
+        TextView cable = texto(d == null ? "○ No hay ningún cable de emisora enchufado" : "● " + CatMovil.nombreCable(this, d), 15, d == null ? GRIS : VERDE, true);
+        cable.setPadding(0, dp(10), 0, 0);
+        t.addView(cable);
+        Button mirar = ficha("Volver a mirar", false);
+        mirar.setOnClickListener(v -> mostrar("AIRE"));
+        t.addView(mirar, separado(8));
+        contenido.addView(t, separado(4));
+        if (d == null) { verRegistroCat(); return; }
+
+        if (!CatMovil.tienePermiso(this, d)) {
+            LinearLayout p = tarjeta();
+            p.addView(texto("Android tiene que dejar que Bitácora 26 use este cable.", 14, TEXTO, false));
+            Button dar = boton("Dar permiso al cable", NARANJA, OSCURO);
+            dar.setOnClickListener(v -> CatMovil.pedirPermiso(this, d));
+            p.addView(dar, separado(8));
+            contenido.addView(p, separado(10));
+            return;
+        }
+
+        // Emisora (la misma lista que el PC; las no probadas llevan «EN PRUEBAS»)
+        String modelo = prefs.getString("catModelo", "Kenwood TS-870");
+        contenido.addView(rotulo("TU EMISORA"));
+        Button elegir = boton(modelo + (RigDirecto.probada(modelo) ? "" : "  ·  EN PRUEBAS"), TARJETA, TEXTO);
+        elegir.setBackground(fondo(TARJETA, BORDE, 10));
+        elegir.setOnClickListener(v -> elegirModeloCat());
+        contenido.addView(elegir);
+        if (!RigDirecto.probada(modelo)) contenido.addView(texto("EN PRUEBAS: hecha según el manual de la emisora, todavía sin probar con una de verdad. Si te funciona (o no), avísanos.", 12, NARANJA, false), separado(4));
+
+        // Puerto del cable (la FT-891 trae dos: el primero, «Enhanced», es el del CAT)
+        int puertos = CatMovil.puertosDe(this, d);
+        int puerto = Math.min(prefs.getInt("catPuerto", 0), Math.max(0, puertos - 1));
+        if (puertos > 1) {
+            contenido.addView(rotulo("PUERTO DEL CABLE"));
+            LinearLayout f = new LinearLayout(this);
+            f.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < puertos; i++) {
+                int n = i;
+                Button b = ficha("Puerto " + (i + 1) + (i == 0 ? " (CAT)" : ""), i == puerto);
+                b.setOnClickListener(v -> { prefs.edit().putInt("catPuerto", n).apply(); mostrar("AIRE"); });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+                p.rightMargin = dp(6);
+                f.addView(b, p);
+            }
+            contenido.addView(f);
+        }
+
+        // Velocidad: automática (la busca sola) o la que tengas puesta en el menú de la emisora
+        int vel = prefs.getInt("catBaudios", 0);
+        contenido.addView(rotulo("VELOCIDAD (BAUDIOS)"));
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout fv = new LinearLayout(this);
+        fv.setOrientation(LinearLayout.HORIZONTAL);
+        List<Integer> vels = new ArrayList<>();
+        vels.add(0);
+        for (int x : RigDirecto.VELOCIDADES) vels.add(x);
+        for (int x : vels) {
+            Button b = ficha(x == 0 ? "Buscarla sola" : String.valueOf(x), x == vel);
+            b.setTextSize(13);
+            b.setOnClickListener(v -> { prefs.edit().putInt("catBaudios", x).apply(); mostrar("AIRE"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(44));
+            p.rightMargin = dp(6);
+            fv.addView(b, p);
+        }
+        hs.addView(fv);
+        contenido.addView(hs);
+
+        TextView avance = texto(CatMovil.conectando ? "Conectando…" : "", 14, AZUL, false);
+        avance.setPadding(0, dp(10), 0, 0);
+        contenido.addView(avance);
+        Button con = boton("CONECTAR", VERDE, OSCURO);
+        con.setTextSize(18);
+        con.setEnabled(!CatMovil.conectando);
+        con.setOnClickListener(v -> {
+            if (CatMovil.conectando) return;
+            con.setEnabled(false);
+            avance.setText("Conectando…");
+            hiloCat.execute(() -> {
+                String error = CatMovil.conectar(this, modelo, puerto, vel, txt -> ui.post(() -> avance.setText(txt)));
+                ui.post(() -> {
+                    if (error == null) {
+                        // Si la ha buscado sola, se guarda la que ha contestado para la próxima vez
+                        if (vel == 0) prefs.edit().putInt("catBaudios", CatMovil.ultimaVelocidad(CatMovil.estado)).apply();
+                        if ("AIRE".equals(pantalla)) mostrar("AIRE");
+                    } else {
+                        con.setEnabled(true);
+                        avance.setText("");
+                        new AlertDialog.Builder(this).setTitle("No conecta").setMessage(error).setPositiveButton("Aceptar", null).show();
+                    }
+                });
+            });
+        });
+        contenido.addView(con, separado(8));
+        verRegistroCat();
+    }
+
+    private void elegirModeloCat() {
+        String[] nombres = new String[CatMovil.MODELOS.length];
+        for (int i = 0; i < nombres.length; i++) nombres[i] = CatMovil.MODELOS[i] + (CatMovil.MODELOS[i].startsWith("Otra") || RigDirecto.probada(CatMovil.MODELOS[i]) ? "" : "   (EN PRUEBAS)");
+        new AlertDialog.Builder(this).setTitle("Tu emisora").setItems(nombres, (dlg, i) -> {
+            prefs.edit().putString("catModelo", CatMovil.MODELOS[i]).putInt("catBaudios", 0).apply();
+            mostrar("AIRE");
+        }).show();
+    }
+
+    private void verRegistroCat() {
+        Button reg = ficha("Ver lo que pasa con la emisora", false);
+        reg.setTextSize(13);
+        reg.setOnClickListener(v -> {
+            TextView tv = texto(CatMovil.registroTexto().isEmpty() ? "Todavía no ha pasado nada." : CatMovil.registroTexto(), 12, TEXTO, false);
+            tv.setTypeface(Typeface.MONOSPACE);
+            tv.setTextIsSelectable(true);
+            tv.setPadding(dp(16), dp(8), dp(16), dp(8));
+            ScrollView sv = new ScrollView(this);
+            sv.addView(tv);
+            new AlertDialog.Builder(this).setTitle("Lo que pasa con la emisora").setView(sv).setPositiveButton("Cerrar", null).show();
+        });
+        contenido.addView(reg, separado(14));
+    }
+
+    private void pantallaEmisoraConectada() {
+        String modelo = CatMovil.modelo;
+        LinearLayout t = tarjeta();
+        LinearLayout cab = new LinearLayout(this);
+        cab.setOrientation(LinearLayout.HORIZONTAL);
+        cab.setGravity(Gravity.CENTER_VERTICAL);
+        cab.addView(texto(CatMovil.modeloCorto(modelo), 15, TEXTO, true));
+        cab.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        catEstado = texto("", 12, VERDE, true);
+        cab.addView(catEstado);
+        t.addView(cab);
+        catFrec = texto("—", 38, NARANJA, true);
+        catFrec.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        catFrec.setGravity(Gravity.CENTER);
+        catFrec.setPadding(0, dp(6), 0, 0);
+        catFrec.setOnClickListener(v -> escribirFrecuenciaCat());
+        t.addView(catFrec);
+        LinearLayout l2 = new LinearLayout(this);
+        l2.setOrientation(LinearLayout.HORIZONTAL);
+        l2.setGravity(Gravity.CENTER);
+        catModo = texto("", 16, AZUL, true);
+        catVfo = texto("", 14, GRIS, true);
+        catTx = texto("", 14, ROJO, true);
+        l2.addView(catModo);
+        l2.addView(catVfo);
+        l2.addView(catTx);
+        t.addView(l2);
+        t.addView(texto("Toca la frecuencia para escribirla.", 11, GRIS, false));
+        contenido.addView(t, separado(4));
+
+        // Mover la frecuencia a pasos
+        int paso = prefs.getInt("catPaso", 1000);
+        LinearLayout mover = new LinearLayout(this);
+        mover.setOrientation(LinearLayout.HORIZONTAL);
+        Button menos = boton("−", TARJETA, TEXTO), mas = boton("+", TARJETA, TEXTO);
+        for (Button b : new Button[]{menos, mas}) { b.setTextSize(26); b.setBackground(fondo(TARJETA, BORDE, 12)); }
+        menos.setOnClickListener(v -> moverCat(-paso));
+        mas.setOnClickListener(v -> moverCat(paso));
+        LinearLayout.LayoutParams pm = new LinearLayout.LayoutParams(0, dp(56), 1);
+        pm.rightMargin = dp(8);
+        mover.addView(menos, pm);
+        mover.addView(mas, new LinearLayout.LayoutParams(0, dp(56), 1));
+        contenido.addView(mover, separado(10));
+        LinearLayout pasos = new LinearLayout(this);
+        pasos.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] ps : CAT_PASOS) {
+            int n = Integer.parseInt(ps[0]);
+            Button b = ficha(ps[1], n == paso);
+            b.setTextSize(12);
+            b.setPadding(dp(2), 0, dp(2), 0);
+            b.setMinWidth(0);
+            b.setOnClickListener(v -> { prefs.edit().putInt("catPaso", n).apply(); mostrar("AIRE"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(40), 1);
+            p.rightMargin = dp(4);
+            pasos.addView(b, p);
+        }
+        contenido.addView(pasos, separado(6));
+
+        // Banda y modo
+        contenido.addView(rotulo("BANDA"));
+        String bandaAhora = Frecuencia.banda(CatMovil.frecuencia() / 1_000_000.0);
+        contenido.addView(fichas(BANDAS_HF, bandaAhora == null ? "" : bandaAhora, this::bandaCat));
+        contenido.addView(rotulo("MODO"));
+        contenido.addView(fichas(CAT_MODOS, CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA"), m -> catOrden(() -> CatMovil.ponerModo(m))));
+
+        // VFO y SPLIT
+        contenido.addView(rotulo("VFO"));
+        LinearLayout vf = new LinearLayout(this);
+        vf.setOrientation(LinearLayout.HORIZONTAL);
+        boolean b = CatMovil.vfoB(), sp = CatMovil.split();
+        String[][] bot = {{"A", "VFO A"}, {"B", "VFO B"}, {"=", "A = B"}, {"S", sp ? "SPLIT ●" : "SPLIT"}};
+        for (String[] x : bot) {
+            boolean si = x[0].equals("A") && !b || x[0].equals("B") && b || x[0].equals("S") && sp;
+            Button bt = ficha(x[1], si);
+            bt.setTextSize(13);
+            bt.setMinWidth(0);
+            bt.setPadding(dp(2), 0, dp(2), 0);
+            bt.setOnClickListener(v -> {
+                switch (x[0]) {
+                    case "A": catOrden(() -> CatMovil.ponerVfo(false)); break;
+                    case "B": catOrden(() -> CatMovil.ponerVfo(true)); break;
+                    case "=": catOrden(CatMovil::igualarVfo); break;
+                    default: catOrden(() -> CatMovil.ponerSplit(!CatMovil.split()));
+                }
+                ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && catFrec != null) mostrar("AIRE"); }, 700);
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+            p.rightMargin = dp(4);
+            vf.addView(bt, p);
+        }
+        contenido.addView(vf);
+
+        // Potencia (solo donde el PC la deja tocar)
+        int[] rango = CatMovil.potenciaRango(modelo);
+        if (rango != null) {
+            contenido.addView(rotulo("POTENCIA"));
+            LinearLayout fp = new LinearLayout(this);
+            fp.setOrientation(LinearLayout.HORIZONTAL);
+            fp.setGravity(Gravity.CENTER_VERTICAL);
+            TextView vatios = texto("… W", 15, TEXTO, true);
+            android.widget.SeekBar barra = new android.widget.SeekBar(this);
+            barra.setMax(rango[1] - rango[0]);
+            barra.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(android.widget.SeekBar s, int v, boolean usuario) { vatios.setText((v + rango[0]) + " W"); }
+                public void onStartTrackingTouch(android.widget.SeekBar s) { }
+                public void onStopTrackingTouch(android.widget.SeekBar s) { int w = s.getProgress() + rango[0]; hiloCat.execute(() -> CatMovil.ponerPotencia(w)); }
+            });
+            fp.addView(barra, new LinearLayout.LayoutParams(0, dp(44), 1));
+            fp.addView(vatios, new LinearLayout.LayoutParams(dp(70), -2));
+            contenido.addView(fp);
+            hiloCat.execute(() -> {   // la potencia que tiene ahora la emisora
+                try {
+                    int w = CatMovil.leerPotencia();
+                    ui.post(() -> { if (w >= 0) barra.setProgress(Math.max(0, w - rango[0])); else vatios.setText("? W"); });
+                } catch (InterruptedException ignored) { }
+            });
+        }
+
+        // ACOPLAR (como el PC: baja a 10 W, enciende el acoplador, pregunta, acopla y devuelve la potencia)
+        if (CatMovil.acopladorInterno(modelo) != null) {
+            Button ac = boton("ACOPLAR  (a " + CatMovil.POTENCIA_ACOPLAR + " W)", TARJETA, NARANJA);
+            ac.setBackground(fondo(TARJETA, NARANJA, 12));
+            ac.setOnClickListener(v -> acoplarCat(ac));
+            contenido.addView(ac, separado(14));
+        }
+
+        // PTT: mientras lo tengas pulsado, la emisora transmite
+        catPtt = boton("PTT · mantén pulsado para transmitir", Color.rgb(60, 30, 32), Color.rgb(255, 190, 185));
+        catPtt.setTextSize(15);
+        catPtt.setMinHeight(dp(70));
+        catPtt.setBackground(fondo(Color.rgb(60, 30, 32), ROJO, 14));
+        catPtt.setOnTouchListener((v, e) -> {
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) { pttPulsado = true; hiloCat.execute(() -> CatMovil.ptt(true)); ui.postDelayed(cortarPtt, 180_000); }
+            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) soltarPtt();
+            return true;
+        });
+        contenido.addView(catPtt, separado(16));
+        contenido.addView(texto("Al soltar vuelve a recibir. Por seguridad se suelta solo a los 3 minutos.", 11, GRIS, false));
+
+        Button desc = boton("Desconectar la emisora", TARJETA, GRIS);
+        desc.setBackground(fondo(TARJETA, BORDE, 12));
+        desc.setOnClickListener(v -> { soltarPtt(); hiloCat.execute(() -> { CatMovil.desconectar(); ui.post(() -> { if ("AIRE".equals(pantalla)) mostrar("AIRE"); }); }); });
+        contenido.addView(desc, separado(18));
+        verRegistroCat();
+
+        ui.removeCallbacks(refrescoCat);
+        ui.post(refrescoCat);
+    }
+
+    private final Runnable cortarPtt = () -> { if (pttPulsado) { CatMovil.registro("PTT: 3 minutos seguidos, se suelta solo"); soltarPtt(); } };
+
+    private void soltarPtt() {
+        ui.removeCallbacks(cortarPtt);
+        if (!pttPulsado) return;
+        pttPulsado = false;
+        hiloCat.execute(() -> CatMovil.ptt(false));
+    }
+
+    /** Lo que dice la emisora, en pantalla cada poco (mientras se ve la pantalla Emisora). */
+    private final Runnable refrescoCat = new Runnable() {
+        @Override public void run() {
+            if (catFrec == null || !"AIRE".equals(pantalla)) return;
+            if (!CatMovil.abierta()) { mostrar("AIRE"); return; }
+            boolean ok = CatMovil.conectada();
+            catEstado.setText(ok ? "● EN LÍNEA" : "○ NO CONTESTA");
+            catEstado.setTextColor(ok ? VERDE : ROJO);
+            catFrec.setText(frecCat(CatMovil.frecuencia()));
+            String m = CatMovil.modoTexto(CatMovil.modoPm());
+            catModo.setText(m.isEmpty() ? "" : m + "   ");
+            catVfo.setText((CatMovil.vfoB() ? "VFO B" : "VFO A") + (CatMovil.split() ? " · SPLIT  " : "  "));
+            boolean tx = CatMovil.transmite();
+            catTx.setText(tx ? "● TX" : "");
+            if (catPtt != null) catPtt.setBackground(fondo(tx ? ROJO : Color.rgb(60, 30, 32), ROJO, 14));
+            ui.postDelayed(this, 300);
+        }
+    };
+
+    /** Manda una orden a la emisora sin parar la pantalla; si no se puede, lo dice. */
+    private void catOrden(java.util.function.Supplier<String> orden) {
+        hiloCat.execute(() -> {
+            String e = orden.get();
+            if (e != null) ui.post(() -> Toast.makeText(this, e, Toast.LENGTH_LONG).show());
+        });
+    }
+
+    private void moverCat(int hz) {
+        long f = CatMovil.frecuencia();
+        if (f <= 0) return;
+        long n = Math.max(0, (f / Math.abs(hz)) * Math.abs(hz) + hz);   // redondeado al paso, como el mando de la emisora
+        if (hz > 0 && f % hz != 0) n = (f / hz) * hz + hz;
+        if (hz < 0 && f % -hz != 0) n = (f / -hz) * -hz;
+        long fn = n;
+        catOrden(() -> CatMovil.ponerFrecuencia(fn));
+    }
+
+    private void bandaCat(String banda) {
+        long actual = CatMovil.frecuencia();
+        String ba = Frecuencia.banda(actual / 1_000_000.0);
+        if (ba != null && actual > 0) prefs.edit().putLong("catEn_" + ba, actual).apply();   // se recuerda dónde estabas en esa banda
+        long f = prefs.getLong("catEn_" + banda, CAT_BANDA_INICIO.containsKey(banda) ? CAT_BANDA_INICIO.get(banda) : 0);
+        if (f <= 0) return;
+        catOrden(() -> CatMovil.ponerFrecuencia(f));
+        ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && catFrec != null) mostrar("AIRE"); }, 700);
+    }
+
+    private void escribirFrecuenciaCat() {
+        EditText e = campo("14.074", false, 22);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        e.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789.,"));
+        e.setFilters(new InputFilter[0]);
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(e);
+        new AlertDialog.Builder(this).setTitle("Frecuencia (MHz)").setView(f)
+                .setPositiveButton("Poner", (d, w) -> {
+                    double mhz = Frecuencia.mhz(e.getText().toString());
+                    if (Double.isNaN(mhz)) { Toast.makeText(this, "Frecuencia no válida (ejemplo: 14.074)", Toast.LENGTH_LONG).show(); return; }
+                    long hz = Math.round(mhz * 1_000_000);
+                    catOrden(() -> CatMovil.ponerFrecuencia(hz));
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    private void acoplarCat(Button b) {
+        b.setEnabled(false);
+        b.setText("ACOPLANDO…");
+        hiloCat.execute(() -> {
+            String[] error = new String[1];
+            CatMovil.Acople a = null;
+            try { a = CatMovil.acoplarPaso1(error); } catch (InterruptedException ignored) { }
+            CatMovil.Acople fa = a;
+            ui.post(() -> {
+                if (fa == null) {
+                    terminarAcoplar(b, error[0] == null ? "No se ha podido acoplar." : error[0]);
+                    return;
+                }
+                new AlertDialog.Builder(this).setTitle("Acoplar").setCancelable(false)
+                        .setMessage("Potencia bajada a " + CatMovil.POTENCIA_ACOPLAR + " W y acoplador encendido.\n\n"
+                                + "Al pulsar Aceptar la emisora transmitirá unos segundos para acoplar. Mira que la frecuencia esté libre.\n\n"
+                                + "Si acopla bien, vuelvo a poner la potencia que tenías.")
+                        .setPositiveButton("Aceptar", (d, w) -> hiloCat.execute(() -> {
+                            String r;
+                            try { r = CatMovil.acoplarPaso2(fa); } catch (InterruptedException e) { r = "Acoplar se ha interrumpido."; }
+                            String fr = r;
+                            ui.post(() -> terminarAcoplar(b, fr));
+                        }))
+                        .setNegativeButton("Cancelar", (d, w) -> hiloCat.execute(() -> {
+                            String r = CatMovil.acoplarCancelar(fa);
+                            ui.post(() -> terminarAcoplar(b, r));
+                        })).show();
+            });
+        });
+    }
+
+    private void terminarAcoplar(Button b, String aviso) {
+        b.setEnabled(true);
+        b.setText("ACOPLAR  (a " + CatMovil.POTENCIA_ACOPLAR + " W)");
+        if (aviso != null) new AlertDialog.Builder(this).setTitle("Acoplar").setMessage(aviso).setPositiveButton("Aceptar", null).show();
+    }
+
+    /** Barra de la emisora en la pestaña Contacto: lo que tiene puesto y un botón para pasarlo al contacto. */
+    private void barraCatContacto(EditText frec, Runnable alPonerModo) {
+        if (!CatMovil.abierta()) return;
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.HORIZONTAL);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setBackground(fondo(Color.rgb(22, 44, 36), VERDE, 10));
+        b.setPadding(dp(12), dp(6), dp(8), dp(6));
+        TextView t = texto("", 14, TEXTO, true);
+        t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        b.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        Button usar = ficha("Usar", false);
+        usar.setTextSize(13);
+        b.addView(usar, new LinearLayout.LayoutParams(-2, dp(40)));
+        java.util.function.Consumer<Boolean> pasar = conModo -> {
+            long hz = CatMovil.frecuencia();
+            if (hz > 0) frec.setText(Frecuencia.adif(Frecuencia.texto(hz / 1_000_000.0)));
+            String m = CatMovil.modoTexto(CatMovil.modoPm());
+            if (conModo && !m.isEmpty() && !"DIGI".equals(m) && java.util.Arrays.asList(MODOS_HF).contains(m) && !m.equals(modoSel)) { modoSel = m; prefs.edit().putString("modo", m).apply(); alPonerModo.run(); }
+        };
+        usar.setOnClickListener(v -> pasar.accept(true));
+        Runnable vivo = new Runnable() {
+            @Override public void run() {
+                if (!b.isAttachedToWindow() || !"CONTACTO".equals(pantalla)) return;   // ya no se ve: se para
+                t.setText("EMISORA  " + frecCat(CatMovil.frecuencia()) + "  " + CatMovil.modoTexto(CatMovil.modoPm()) + (CatMovil.transmite() ? "  TX" : ""));
+                ui.postDelayed(this, 500);
+            }
+        };
+        contenido.addView(b, contenido.indexOfChild(frec) + 1, separado(6));
+        t.setText("EMISORA  " + frecCat(CatMovil.frecuencia()) + "  " + CatMovil.modoTexto(CatMovil.modoPm()));
+        ui.postDelayed(vivo, 300);
+        ui.postDelayed(() -> { if (frec.getText().toString().trim().isEmpty()) pasar.accept(false); }, 400);   // al abrir: la frecuencia de la emisora
     }
 
     // ------------------------------------------------------------------ EN EL AIRE: Clúster (como la ventana Cluster del PC)
@@ -1756,6 +2229,10 @@ public class MainActivity extends Activity {
         pieCluster = texto("", 11, GRIS, false);
         pieCluster.setPadding(0, dp(6), 0, 0);
         contenido.addView(pieCluster);
+        // Tocar fuera de los avisos quita la marca ámbar del elegido
+        View.OnClickListener quitarMarca = v -> { if (clusterElegido != null) { clusterElegido = null; pintarCluster(); } };
+        contenido.setOnClickListener(quitarMarca);
+        listaCluster.setOnClickListener(quitarMarca);
         pintarCluster();
     }
 
@@ -1850,10 +2327,14 @@ public class MainActivity extends Activity {
         COLOR_MODO.put("AM", Color.rgb(255, 176, 46)); COLOR_MODO.put("USB", Color.rgb(108, 180, 255)); COLOR_MODO.put("LSB", Color.rgb(108, 180, 255));
     }
 
+    /** El aviso elegido (indicativo|banda): se ve en ámbar hasta elegir otro o tocar fuera de los avisos (como el PC 2.19). */
+    private String clusterElegido = null;
+
     private View filaAviso(ClusterDx.Aviso a, java.util.TreeSet<String> clusteres) {
         LinearLayout f = new LinearLayout(this);
         f.setOrientation(LinearLayout.VERTICAL);
-        f.setBackground(fondo(TARJETA, BORDE, 10));
+        boolean elegido = (a.dx + "|" + a.banda).equals(clusterElegido);
+        f.setBackground(elegido ? fondo(Color.rgb(74, 58, 24), Color.rgb(255, 190, 60), 10) : fondo(TARJETA, BORDE, 10));
         f.setPadding(dp(12), dp(8), dp(12), dp(8));
         LinearLayout l1 = new LinearLayout(this);
         l1.setOrientation(LinearLayout.HORIZONTAL);
@@ -1910,6 +2391,15 @@ public class MainActivity extends Activity {
         prefs.edit().putString("tipo", tipoSel).putString("banda", bandaSel).putString("modo", modoSel).apply();
         String frec = a.hz > 0 ? Frecuencia.adif(Frecuencia.texto(a.hz / 1_000_000.0)) : "";
         preparado = new String[]{a.dx, frec, a.nombre, a.qth, a.grid};
+        clusterElegido = a.dx + "|" + a.banda;   // se queda marcado en ámbar al volver, como en el PC
+        if (CatMovil.abierta() && a.hz > 0) {   // 0.35: con la emisora conectada, se va a la frecuencia del aviso
+            long hz = (long) a.hz;
+            String mo = a.modo == null ? "" : a.modo.toUpperCase(Locale.ROOT);
+            hiloCat.execute(() -> {
+                CatMovil.ponerFrecuencia(hz);
+                if (mo.equals("CW") || mo.equals("AM") || mo.equals("FM") || mo.equals("USB") || mo.equals("LSB")) CatMovil.ponerModo(mo);
+            });
+        }
         if (onAir) enviarOnAir();
         mostrar("CONTACTO");
     }
