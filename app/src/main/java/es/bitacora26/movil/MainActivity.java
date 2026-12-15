@@ -63,7 +63,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.35";
+    static final String VERSION = "0.36";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -188,6 +188,7 @@ public class MainActivity extends Activity {
         super.onPause();
         if (aireEnMarcha) pararAire();   // con la app en segundo plano no se gastan datos ni batería
         soltarPtt();   // si estaba transmitiendo con el PTT del móvil, deja de transmitir
+        if (digEscuchando()) pararDig();   // FT8: con la app en segundo plano no se escucha
         ui.removeCallbacks(latido);
         ui.removeCallbacks(syncPeriodica);
     }
@@ -440,6 +441,9 @@ public class MainActivity extends Activity {
         listaCluster = null; pestanasCluster = null; estadoCluster = null; pieCluster = null;
         tablaProp = null; mapaProp = null; lPsk = null; lClu = null; lPrev = null;
         catFrec = null; catModo = null; catEstado = null; catVfo = null; catTx = null; catPtt = null;
+        digCascada = null; digLista = null; digReloj = null; digNivel = null; digNivelTxt = null; digPeriodo = null; digEstadoTxt = null;
+        ui.removeCallbacks(refrescoDig);
+        if (digEscuchando() && !("AIRE".equals(p) && "DIGITALES".equals(prefs.getString("aireVista", "")))) pararDig();   // al salir de FT8 se deja de escuchar
         soltarPtt();
         ui.removeCallbacks(refrescoCat);
         pantalla = p;
@@ -1463,7 +1467,7 @@ public class MainActivity extends Activity {
         LinearLayout cambio = new LinearLayout(this);
         cambio.setOrientation(LinearLayout.HORIZONTAL);
         cambio.setBaselineAligned(false);
-        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propagación"}, {"EMISORA", "Emisora"}}) {
+        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propagación"}, {"EMISORA", "Emisora"}, {"DIGITALES", "FT8"}}) {
             Button b = ficha(v[1], v[0].equals(vista));
             b.setOnClickListener(x -> { prefs.edit().putString("aireVista", v[0]).apply(); mostrar("AIRE"); });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
@@ -1472,6 +1476,11 @@ public class MainActivity extends Activity {
         }
         contenido.addView(cambio, separado(12));
 
+        if ("DIGITALES".equals(vista)) {
+            if (aireEnMarcha) pararAire();
+            pantallaDigitales();
+            return;
+        }
         if ("EMISORA".equals(vista)) {
             if (aireEnMarcha) pararAire();   // la emisora no necesita el clúster ni PSK Reporter
             pantallaEmisora();
@@ -1931,6 +1940,294 @@ public class MainActivity extends Activity {
         t.setText("EMISORA  " + frecCat(CatMovil.frecuencia()) + "  " + CatMovil.modoTexto(CatMovil.modoPm()));
         ui.postDelayed(vivo, 300);
         ui.postDelayed(() -> { if (frec.getText().toString().trim().isEmpty()) pasar.accept(false); }, 400);   // al abrir: la frecuencia de la emisora
+    }
+
+    // ------------------------------------------------------------------ EN EL AIRE: Digitales FT8/FT4 (0.36: escuchar; transmitir llega después)
+
+    /** Una línea descodificada. */
+    static final class LineaDig {
+        final long inicio; final int snr; final double dt, hz; final String msg; final digitales.GeneradorFtx.Modo modo;
+        LineaDig(long inicio, int snr, double dt, double hz, String msg, digitales.GeneradorFtx.Modo modo) {
+            this.inicio = inicio; this.snr = snr; this.dt = dt; this.hz = hz; this.msg = msg; this.modo = modo;
+        }
+    }
+
+    // Frecuencias de llamada (dial, USB) de FT8 y FT4: las mismas que el PC
+    static final String[][] FREC_FT8 = {{"160m", "1840000"}, {"80m", "3573000"}, {"60m", "5357000"}, {"40m", "7074000"},
+            {"30m", "10136000"}, {"20m", "14074000"}, {"17m", "18100000"}, {"15m", "21074000"}, {"12m", "24915000"},
+            {"10m", "28074000"}, {"6m", "50313000"}, {"2m", "144174000"}, {"70cm", "432174000"}};
+    static final String[][] FREC_FT4 = {{"80m", "3575000"}, {"40m", "7047500"}, {"30m", "10140000"}, {"20m", "14080000"},
+            {"17m", "18104000"}, {"15m", "21140000"}, {"12m", "24919000"}, {"10m", "28180000"}, {"6m", "50318000"}, {"2m", "144170000"}};
+
+    private digitales.MotorDigitales digMotor;
+    private volatile long digDesfase = 0;          // lo que hay que sumar al reloj del móvil (por la hora de internet)
+    private volatile String digRelojTexto = "Mirando la hora exacta…";
+    private volatile long digRelojMs = 0;
+    private final List<LineaDig> digLineas = new ArrayList<>();
+    private volatile double digNivelDb = 0;
+    private volatile String digEstado = "";
+    private CascadaVista digCascada;
+    private LinearLayout digLista;
+    private TextView digReloj, digNivelTxt, digEstadoTxt;
+    private ProgressBar digNivel, digPeriodo;
+
+    private digitales.GeneradorFtx.Modo modoDig() {
+        return "FT4".equals(prefs.getString("digModo", "FT8")) ? digitales.GeneradorFtx.Modo.FT4 : digitales.GeneradorFtx.Modo.FT8;
+    }
+
+    private boolean digEscuchando() { return digMotor != null && digMotor.enMarcha(); }
+
+    @Override public void onRequestPermissionsResult(int codigo, String[] permisos, int[] respuestas) {
+        super.onRequestPermissionsResult(codigo, permisos, respuestas);
+        if (codigo == 77 && "AIRE".equals(pantalla)) mostrar("AIRE");
+    }
+
+    private void pantallaDigitales() {
+        medirHoraDig(false);
+        digitales.GeneradorFtx.Modo modo = modoDig();
+
+        // Modo FT8 / FT4
+        LinearLayout fm = new LinearLayout(this);
+        fm.setOrientation(LinearLayout.HORIZONTAL);
+        for (String m : new String[]{"FT8", "FT4"}) {
+            Button b = ficha(m, m.equals(modo.name()));
+            b.setOnClickListener(v -> {
+                prefs.edit().putString("digModo", m).apply();
+                if (digMotor != null) digMotor.ponerModo(modoDig());
+                mostrar("AIRE");
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+            p.rightMargin = dp(6);
+            fm.addView(b, p);
+        }
+        contenido.addView(fm);
+
+        // Reloj (FT8 necesita la hora exacta: se mira en internet y se corrige sola dentro de la app)
+        digReloj = texto(digRelojTexto, 13, GRIS, false);
+        digReloj.setPadding(0, dp(8), 0, 0);
+        digReloj.setOnClickListener(v -> medirHoraDig(true));
+        contenido.addView(digReloj);
+
+        // Sonido
+        boolean permiso = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        LinearLayout ts = tarjeta();
+        ts.addView(texto("SONIDO DE LA EMISORA", 12, GRIS, true));
+        if (!permiso) {
+            ts.addView(texto("Android tiene que dejar que Bitácora 26 escuche el sonido (de la tarjeta de sonido de la emisora).", 13, TEXTO, false));
+            Button dar = boton("Dar permiso al sonido", NARANJA, OSCURO);
+            dar.setOnClickListener(v -> requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 77));
+            ts.addView(dar, separado(8));
+            contenido.addView(ts, separado(10));
+            return;
+        }
+        List<FuenteAndroid.Entrada> ents = FuenteAndroid.entradas(this);
+        int elegida = prefs.getInt("digEntrada", 0);
+        FuenteAndroid.Entrada actual = null;
+        for (FuenteAndroid.Entrada e : ents) if (e.id == elegida) actual = e;
+        if (actual == null && !ents.isEmpty()) actual = ents.get(0);   // la USB primero
+        FuenteAndroid.Entrada ent = actual;
+        Button cual = boton(ent == null ? "No hay ninguna entrada de sonido" : ent.nombre, TARJETA, ent != null && ent.usb ? VERDE : TEXTO);
+        cual.setTextSize(14);
+        cual.setBackground(fondo(TARJETA, BORDE, 10));
+        cual.setOnClickListener(v -> {
+            if (ents.isEmpty()) return;
+            String[] n = new String[ents.size()];
+            for (int i = 0; i < n.length; i++) n[i] = ents.get(i).nombre;
+            new AlertDialog.Builder(this).setTitle("¿Por dónde llega el sonido?").setItems(n, (d, i) -> {
+                prefs.edit().putInt("digEntrada", ents.get(i).id).apply();
+                if (digEscuchando()) pararDig();
+                mostrar("AIRE");
+            }).show();
+        });
+        ts.addView(cual, separado(6));
+        if (ent != null && !ent.usb) ts.addView(texto("No veo la tarjeta de sonido USB. Enchúfala (con el divisor si también llevas el cable del CAT) y vuelve a entrar.", 12, NARANJA, false), separado(4));
+        LinearLayout fn = new LinearLayout(this);
+        fn.setOrientation(LinearLayout.HORIZONTAL);
+        fn.setGravity(Gravity.CENTER_VERTICAL);
+        digNivel = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        digNivel.setMax(90);
+        fn.addView(digNivel, new LinearLayout.LayoutParams(0, dp(18), 1));
+        digNivelTxt = texto("", 12, GRIS, true);
+        digNivelTxt.setPadding(dp(8), 0, 0, 0);
+        fn.addView(digNivelTxt, new LinearLayout.LayoutParams(dp(90), -2));
+        ts.addView(fn, separado(8));
+        Button esc = boton(digEscuchando() ? "PARAR" : "ESCUCHAR", digEscuchando() ? TARJETA : VERDE, digEscuchando() ? TEXTO : OSCURO);
+        if (digEscuchando()) esc.setBackground(fondo(TARJETA, BORDE, 14));
+        esc.setOnClickListener(v -> {
+            if (digEscuchando()) pararDig(); else if (ent != null) escucharDig(ent.id);
+            mostrar("AIRE");
+        });
+        ts.addView(esc, separado(8));
+        digEstadoTxt = texto(digEstado, 12, NARANJA, false);
+        ts.addView(digEstadoTxt);
+        contenido.addView(ts, separado(10));
+
+        // Banda (con la emisora conectada: la pone en la frecuencia de FT8/FT4 y en USB)
+        contenido.addView(rotulo("BANDA"));
+        String[][] tabla = modo == digitales.GeneradorFtx.Modo.FT4 ? FREC_FT4 : FREC_FT8;
+        String[] bandas = new String[tabla.length];
+        for (int i = 0; i < tabla.length; i++) bandas[i] = tabla[i][0];
+        long fAhora = CatMovil.abierta() ? CatMovil.frecuencia() : 0;
+        String bAhora = fAhora > 0 ? Frecuencia.banda(fAhora / 1_000_000.0) : null;
+        contenido.addView(fichas(bandas, bAhora == null ? "" : bAhora, b -> {
+            if (!CatMovil.abierta()) { Toast.makeText(this, "Conecta la emisora (Emisora) o pon tú la frecuencia en la emisora.", Toast.LENGTH_LONG).show(); return; }
+            for (String[] t : tabla) if (t[0].equals(b)) {
+                long hz = Long.parseLong(t[1]);
+                catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModo("USB"); return e; });
+            }
+            ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
+        }));
+        contenido.addView(texto(fAhora > 0 ? "Emisora en " + frecCat(fAhora) + " " + CatMovil.modoTexto(CatMovil.modoPm())
+                : "Sin la emisora conectada, la frecuencia la pones tú en la emisora.", 12, GRIS, false), separado(4));
+
+        // Cascada y periodo
+        digCascada = new CascadaVista(this);
+        contenido.addView(digCascada, new LinearLayout.LayoutParams(-1, dp(110)) {{ topMargin = dp(10); }});
+        digPeriodo = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        digPeriodo.setMax(1000);
+        contenido.addView(digPeriodo, new LinearLayout.LayoutParams(-1, dp(8)) {{ topMargin = dp(4); }});
+
+        // Filtros y lista
+        String filtro = prefs.getString("digFiltro", "TODOS");
+        LinearLayout ff = new LinearLayout(this);
+        ff.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] f : new String[][]{{"TODOS", "Todos"}, {"CQ", "Solo CQ"}, {"MIO", "Me llaman"}}) {
+            Button b = ficha(f[1], f[0].equals(filtro));
+            b.setTextSize(13);
+            b.setOnClickListener(v -> { prefs.edit().putString("digFiltro", f[0]).apply(); pintarDig(); mostrar("AIRE"); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
+            p.rightMargin = dp(6);
+            ff.addView(b, p);
+        }
+        contenido.addView(ff, separado(10));
+        digLista = new LinearLayout(this);
+        digLista.setOrientation(LinearLayout.VERTICAL);
+        contenido.addView(digLista, separado(6));
+        pintarDig();
+        TextView nota = texto("De momento solo escucha y descodifica. Transmitir (contestar, CQ y guardar el contacto) llega en la siguiente versión.", 12, GRIS, false);
+        nota.setPadding(0, dp(12), 0, 0);
+        contenido.addView(nota);
+
+        ui.removeCallbacks(refrescoDig);
+        ui.post(refrescoDig);
+    }
+
+    /** La hora exacta de internet (como el reloj de DIGITALES del PC): el desfase se usa dentro de la app. */
+    private void medirHoraDig(boolean ya) {
+        if (!ya && System.currentTimeMillis() - digRelojMs < 10 * 60_000) return;
+        digRelojMs = System.currentTimeMillis();
+        digRelojTexto = "Mirando la hora exacta…";
+        fondo.execute(() -> {
+            try {
+                digitales.HoraNtp.Medida m = digitales.HoraNtp.medir();
+                digDesfase = m.desfaseMs();
+                double s = -m.desfaseMs() / 1000.0;   // positivo = el móvil va adelantado
+                digRelojTexto = String.format(Locale.ROOT, "Hora: el móvil va %s %.1f s · la app lo corrige sola (%s). Toca para volver a mirar.",
+                        Math.abs(s) < 0.05 ? "bien," : s > 0 ? "adelantado" : "atrasado", Math.abs(s), m.servidor());
+            } catch (Exception e) {
+                digDesfase = 0;
+                digRelojTexto = "No he podido mirar la hora exacta (sin internet). Se usa la del móvil. Toca para volver a intentarlo.";
+            }
+            ui.post(() -> { if (digReloj != null) digReloj.setText(digRelojTexto); });
+        });
+    }
+
+    private final digitales.MotorDigitales.Oyente oyenteDig = new digitales.MotorDigitales.Oyente() {
+        @Override public void lineaCascada(float[] db, double hz) { CascadaVista c = digCascada; if (c != null) c.anadir(db, hz); }
+        @Override public void nivel(double db) { digNivelDb = db; }
+        @Override public void estado(String t) { digEstado = t; }
+        @Override public void resultados(long inicio, digitales.GeneradorFtx.Modo m, List<digitales.DescodificadorFt8.Resultado> r, long ms) {
+            List<LineaDig> nuevas = new ArrayList<>();
+            for (digitales.DescodificadorFt8.Resultado x : r) nuevas.add(new LineaDig(inicio, x.snr(), x.dt(), x.frecuencia(), x.mensaje(), m));
+            double[] marcas = new double[r.size()];
+            for (int i = 0; i < marcas.length; i++) marcas[i] = r.get(i).frecuencia();
+            ui.post(() -> {
+                synchronized (digLineas) {
+                    digLineas.addAll(0, nuevas);
+                    if (digLineas.size() > 400) digLineas.subList(400, digLineas.size()).clear();
+                }
+                digEstado = r.size() + " mensajes · descodificado en " + String.format(Locale.ROOT, "%.1f", ms / 1000.0) + " s";
+                if (digCascada != null) digCascada.ponerMarcas(marcas);
+                pintarDig();
+            });
+        }
+    };
+
+    private void escucharDig(int idEntrada) {
+        try {
+            FuenteAndroid f = FuenteAndroid.abrir(this, idEntrada);
+            if (digMotor == null) digMotor = new digitales.MotorDigitales(oyenteDig, () -> System.currentTimeMillis() + digDesfase);
+            digitales.DescodificadorFt8.Opciones o = new digitales.DescodificadorFt8.Opciones();
+            o.miIndicativo = operador();
+            o.profundidad = 2;   // en el móvil: normal (a fondo tarda demasiado en algunos móviles)
+            digMotor.ponerOpciones(o);
+            digMotor.ponerModo(modoDig());
+            digMotor.arrancar(f);
+            digEstado = "Escuchando (" + f.tasa() + " muestras/s). Los mensajes salen al acabar cada periodo.";
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // con la pantalla apagada Android corta el sonido
+        } catch (Exception e) {
+            digEstado = "No se puede escuchar: " + e.getMessage();
+        }
+    }
+
+    private void pararDig() {
+        if (digMotor != null) digMotor.parar();
+        digEstado = "Parado";
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private final Runnable refrescoDig = new Runnable() {
+        @Override public void run() {
+            if (digLista == null || !"AIRE".equals(pantalla)) return;
+            long per = modoDig() == digitales.GeneradorFtx.Modo.FT8 ? 15000 : 7500;
+            long ahora = System.currentTimeMillis() + digDesfase;
+            if (digPeriodo != null) digPeriodo.setProgress((int) ((ahora % per) * 1000 / per));
+            if (digNivel != null) {
+                int n = (int) Math.max(0, Math.min(90, digNivelDb));
+                digNivel.setProgress(digEscuchando() ? n : 0);
+                digNivelTxt.setText(!digEscuchando() ? "" : n < 20 ? "BAJO" : n > 75 ? "ALTO" : "BIEN");
+                digNivelTxt.setTextColor(n < 20 || n > 75 ? NARANJA : VERDE);
+            }
+            if (digEstadoTxt != null) digEstadoTxt.setText(digEstado);
+            ui.postDelayed(this, 250);
+        }
+    };
+
+    /** La lista de lo descodificado: lo más nuevo arriba, cada periodo con su hora. */
+    private void pintarDig() {
+        if (digLista == null) return;
+        digLista.removeAllViews();
+        String filtro = prefs.getString("digFiltro", "TODOS");
+        String yo = operador().toUpperCase(Locale.ROOT);
+        SimpleDateFormat hms = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
+        hms.setTimeZone(TimeZone.getTimeZone("UTC"));
+        long ultimoPeriodo = -1;
+        int vistas = 0;
+        List<LineaDig> copia;
+        synchronized (digLineas) { copia = new ArrayList<>(digLineas); }
+        for (LineaDig l : copia) {
+            String[] w = l.msg.trim().split("\\s+");
+            boolean cq = w.length > 0 && w[0].equals("CQ");
+            boolean mio = !yo.isEmpty() && w.length > 0 && w[0].equals(yo);
+            if ("CQ".equals(filtro) && !cq) continue;
+            if ("MIO".equals(filtro) && !mio) continue;
+            if (vistas++ >= 150) break;
+            if (l.inicio != ultimoPeriodo) {
+                ultimoPeriodo = l.inicio;
+                TextView h = texto("── " + hms.format(new Date(l.inicio)) + " UTC · " + l.modo.name() + " ──", 11, GRIS, true);
+                h.setPadding(0, dp(8), 0, dp(2));
+                digLista.addView(h);
+            }
+            TextView t = texto(String.format(Locale.ROOT, "%4d %5.1f %5d  %s", l.snr, l.dt, Math.round(l.hz), l.msg), 13,
+                    mio || cq ? OSCURO : TEXTO, mio);
+            t.setTypeface(Typeface.MONOSPACE, mio ? Typeface.BOLD : Typeface.NORMAL);
+            t.setPadding(dp(6), dp(4), dp(6), dp(4));
+            if (mio) t.setBackground(fondo(Color.rgb(0xFF, 0x66, 0x66), 0, 6));        // mi indicativo (como WSJT-X)
+            else if (cq) t.setBackground(fondo(Color.rgb(0x66, 0xFF, 0x66), 0, 6));    // CQ
+            digLista.addView(t, separado(2));
+        }
+        if (digLista.getChildCount() == 0)
+            digLista.addView(texto(digEscuchando() ? "Esperando el final del periodo…" : "Pulsa ESCUCHAR.", 13, GRIS, false));
     }
 
     // ------------------------------------------------------------------ EN EL AIRE: Clúster (como la ventana Cluster del PC)
