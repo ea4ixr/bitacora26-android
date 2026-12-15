@@ -2048,8 +2048,20 @@ public class MainActivity extends Activity {
         for (String m : new String[]{"FT8", "FT4"}) {
             Button b = ficha(m, m.equals(modo.name()));
             b.setOnClickListener(v -> {
+                if (m.equals(modoDig().name())) return;
+                if (QsoMovil.txActivo || QsoMovil.emisor().transmitiendo()) QsoMovil.parar("Se ha cambiado de modo: transmisión parada.");
                 prefs.edit().putString("digModo", m).apply();
                 if (digMotor != null) digMotor.ponerModo(modoDig());
+                QsoMovil.generarMensajes();
+                // 0.37 (Javier): con la emisora conectada, se va sola a la frecuencia de FT8 o FT4 de la banda en la que está
+                long f = CatMovil.abierta() ? CatMovil.frecuencia() : 0;
+                String bnd = f > 0 ? Frecuencia.banda(f / 1_000_000.0) : null;
+                if (bnd != null) for (String[] x : "FT4".equals(m) ? FREC_FT4 : FREC_FT8) if (x[0].equals(bnd)) {
+                    long hz = Long.parseLong(x[1]);
+                    catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModoDatos(); return e; });
+                    Toast.makeText(this, m + ": emisora a " + frecCat(hz), Toast.LENGTH_SHORT).show();
+                }
+                ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
                 mostrar("AIRE");
             });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
