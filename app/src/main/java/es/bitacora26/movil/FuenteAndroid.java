@@ -53,6 +53,9 @@ final class FuenteAndroid implements MotorDigitales.Fuente {
     private double fase = 0;
     private final double paso;
 
+    /** Cómo se ha abierto (para revisar): fuente de Android y muestras por segundo. */
+    String como = "";
+
     private FuenteAndroid(AudioRecord rec, int tasa) {
         this.rec = rec;
         this.tasa = tasa;
@@ -98,7 +101,10 @@ final class FuenteAndroid implements MotorDigitales.Fuente {
                     if (dev != null) r.setPreferredDevice(dev);
                     r.startRecording();
                     if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) { r.release(); continue; }
-                    return new FuenteAndroid(r, tasa);
+                    FuenteAndroid fa = new FuenteAndroid(r, tasa);
+                    fa.como = (fuente == MediaRecorder.AudioSource.UNPROCESSED ? "sin procesar" : fuente == MediaRecorder.AudioSource.VOICE_RECOGNITION ? "voz" : "micro")
+                            + ", " + tasa + "/s" + (r.getRoutedDevice() != null ? ", " + r.getRoutedDevice().getProductName() : "");
+                    return fa;
                 } catch (Exception e) {
                     ultimo = e;
                     if (r != null) try { r.release(); } catch (Exception ignored) { }

@@ -2104,6 +2104,10 @@ public class MainActivity extends Activity {
         digLista.setOrientation(LinearLayout.VERTICAL);
         contenido.addView(digLista, separado(6));
         pintarDig();
+        Button revisar = ficha("Enviar el sonido del último periodo (para revisarlo)", false);
+        revisar.setTextSize(13);
+        revisar.setOnClickListener(v -> enviarAudioDig());
+        contenido.addView(revisar, separado(12));
         TextView nota = texto("De momento solo escucha y descodifica. Transmitir (contestar, CQ y guardar el contacto) llega en la siguiente versión.", 12, GRIS, false);
         nota.setPadding(0, dp(12), 0, 0);
         contenido.addView(nota);
@@ -2163,10 +2167,45 @@ public class MainActivity extends Activity {
             digMotor.ponerOpciones(o);
             digMotor.ponerModo(modoDig());
             digMotor.arrancar(f);
-            digEstado = "Escuchando (" + f.tasa() + " muestras/s). Los mensajes salen al acabar cada periodo.";
+            digComo = f.como;
+            digEstado = "Escuchando (" + f.como + "). Los mensajes salen al acabar cada periodo.";
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // con la pantalla apagada Android corta el sonido
         } catch (Exception e) {
             digEstado = "No se puede escuchar: " + e.getMessage();
+        }
+    }
+
+    private volatile String digComo = "";
+
+    /** Guarda el sonido del último periodo (lo mismo que ha mirado el descodificador) en un WAV y lo comparte, para revisarlo. */
+    private void enviarAudioDig() {
+        float[] a = digMotor == null ? null : digMotor.audioUltimoPeriodo();
+        if (a == null) { Toast.makeText(this, "Todavía no hay ningún periodo escuchado.", Toast.LENGTH_LONG).show(); return; }
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT);
+            f.setTimeZone(TimeZone.getTimeZone("UTC"));
+            String nombre = "B26_" + modoDig().name() + "_" + f.format(new Date(digMotor.inicioUltimoPeriodo())) + ".wav";
+            File dir = new File(getCacheDir(), "exportar");
+            dir.mkdirs();
+            File w = new File(dir, nombre);
+            int n = a.length;
+            java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(44 + n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + n * 2).put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII))
+                    .putInt(16).putShort((short) 1).putShort((short) 1).putInt(12000).putInt(24000).putShort((short) 2).putShort((short) 16)
+                    .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(n * 2);
+            for (float x : a) b.putShort((short) Math.max(-32768, Math.min(32767, Math.round(x))));
+            try (FileOutputStream o = new FileOutputStream(w)) { o.write(b.array()); }
+            Uri uri = FileProvider.getUriForFile(this, "es.bitacora26.movil.archivos", w);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("audio/wav");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.putExtra(Intent.EXTRA_SUBJECT, nombre);
+            i.putExtra(Intent.EXTRA_TEXT, nombre + " · sonido: " + digComo + " · hora corregida " + digDesfase + " ms · emisora "
+                    + (CatMovil.abierta() ? frecCat(CatMovil.frecuencia()) + " " + CatMovil.modoTexto(CatMovil.modoPm()) : "sin CAT") + " · " + digEstado);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, "Enviar el sonido"));
+        } catch (Exception e) {
+            Toast.makeText(this, "No se ha podido guardar el sonido: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

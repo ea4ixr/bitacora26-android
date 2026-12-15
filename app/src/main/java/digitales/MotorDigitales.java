@@ -276,6 +276,10 @@ public final class MotorDigitales {
     private volatile long ultimoInicio;
     private volatile GeneradorFtx.Modo ultimoModo;
 
+    /** Móvil: el audio del último periodo y cuándo empezó (para «Enviar el sonido para revisarlo»). */
+    public float[] audioUltimoPeriodo() { return ultimoAudio; }
+    public long inicioUltimoPeriodo() { return ultimoInicio; }
+
     /** Vuelve a descodificar el último periodo (botón DESCODIFICAR, por ejemplo tras cambiar la profundidad). */
     public boolean repetirUltimo() {
         float[] a = ultimoAudio;

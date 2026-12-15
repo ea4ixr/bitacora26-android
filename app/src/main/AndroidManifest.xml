@@ -29,6 +29,21 @@
             </intent-filter>
         </activity>
 
+        <!-- 0.36: al enchufar el cable de la emisora, Bitácora 26 sale en la lista de apps para usarlo -->
+        <activity
+            android:name=".UsbConectado"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/cables_emisora" />
+        </activity>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="es.bitacora26.movil.archivos"
