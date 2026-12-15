@@ -292,6 +292,7 @@ final class CatMovil {
             return new int[]{m.startsWith("Elecraft") ? 0 : 10, 100};
         }
         if (f == RigDirecto.Familia.YAESU) {
+            if (m.contains("FT-891")) return new int[]{5, 100};   // como el mando PWR de la FT-891 en el PC (PC005-PC100)
             if (m.contains("FTDX101MP")) return new int[]{5, 200};
             for (String y : new String[]{"991", "FT-950", "DX1200", "DX3000", "FTDX10", "FTDX101D", "FT-710"}) if (m.contains(y)) return new int[]{5, 100};
         }
