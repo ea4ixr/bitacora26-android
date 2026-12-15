@@ -445,6 +445,7 @@ public class MainActivity extends Activity {
         listaCluster = null; pestanasCluster = null; estadoCluster = null; pieCluster = null;
         tablaProp = null; mapaProp = null; lPsk = null; lClu = null; lPrev = null;
         catFrec = null; catModo = null; catEstado = null; catVfo = null; catTx = null; catPtt = null;
+        digVolTxt = null;
         digCascada = null; digLista = null; digReloj = null; digNivel = null; digNivelTxt = null; digPeriodo = null; digEstadoTxt = null;
         ui.removeCallbacks(refrescoDig);
         if (!("AIRE".equals(p) && "DIGITALES".equals(prefs.getString("aireVista", ""))))
@@ -2068,8 +2069,9 @@ public class MainActivity extends Activity {
             Button bajar = ficha("−", false), subir = ficha("+", false), auto = ficha(digVolAuto ? "AUTO ●" : "AUTO", digVolAuto);
             TextView valor = texto("Volumen …", 14, TEXTO, true);
             valor.setGravity(Gravity.CENTER);
-            bajar.setOnClickListener(v -> cambiarVolumenDig(-5, valor));
-            subir.setOnClickListener(v -> cambiarVolumenDig(5, valor));
+            bajar.setOnClickListener(v -> cambiarVolumenDig(-1, valor));
+            subir.setOnClickListener(v -> cambiarVolumenDig(1, valor));
+            digVolTxt = valor;
             auto.setOnClickListener(v -> { prefs.edit().putBoolean("digVolAuto", !digVolAuto).apply(); mostrar("AIRE"); });
             fvol.addView(bajar, new LinearLayout.LayoutParams(dp(52), dp(44)));
             fvol.addView(valor, new LinearLayout.LayoutParams(0, -2, 1));
@@ -2217,13 +2219,16 @@ public class MainActivity extends Activity {
     private static volatile boolean digVolAuto = false;
     private static volatile boolean digCortado = false;   // el último periodo llegó cortado (demasiado alto)
 
-    /** A mano: sube o baja 5 el volumen de datos de la emisora. */
-    private void cambiarVolumenDig(int paso, TextView valor) {
+    private TextView digVolTxt;   // «Volumen N» en pantalla (se refresca solo, también cuando lo cambia AUTO)
+
+    /** A mano: sube o baja el volumen de datos de la emisora: de 1 en 1 hasta 10 y de 5 en 5 por encima. */
+    private void cambiarVolumenDig(int sentido, TextView valor) {
         hiloCat.execute(() -> {
             try {
                 int v = CatMovil.volumenDatos >= 0 ? CatMovil.volumenDatos : CatMovil.leerVolumenDatos();
                 if (v < 0) { ui.post(() -> Toast.makeText(this, "La emisora no dice su volumen de datos.", Toast.LENGTH_LONG).show()); return; }
-                int n = Math.max(0, Math.min(100, v + paso));
+                int paso = (sentido > 0 ? v >= 10 : v > 10) ? 5 : 1;
+                int n = Math.max(0, Math.min(100, v + sentido * paso));
                 CatMovil.ponerVolumenDatos(n);
                 CatMovil.registro("Volumen de datos (08-11): " + v + " → " + n + " (a mano)");
                 ui.post(() -> valor.setText("Volumen " + n));
@@ -2314,6 +2319,7 @@ public class MainActivity extends Activity {
                 digNivelTxt.setTextColor("BIEN".equals(t) ? VERDE : digCortado ? ROJO : NARANJA);
             }
             if (digEstadoTxt != null) digEstadoTxt.setText(digEstado);
+            if (digVolTxt != null && CatMovil.volumenDatos >= 0) digVolTxt.setText("Volumen " + CatMovil.volumenDatos);
             ui.postDelayed(this, 250);
         }
     };
