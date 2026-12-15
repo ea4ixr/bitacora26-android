@@ -116,9 +116,31 @@ final class FuenteAndroid implements MotorDigitales.Fuente {
 
     int tasa() { return tasa; }
 
+    // 0.36: medida al momento del sonido tal como llega de la tarjeta (antes de filtrar), para el volumen AUTO
+    private static double sumaCuadrados = 0;
+    private static long muestrasMedidas = 0, muestrasCortadas = 0;
+
+    /** {nivel (rms, 0-32768), muestras cortadas} desde la última vez que se preguntó; null si no ha llegado nada. */
+    static synchronized double[] medidaYEmpezar() {
+        if (muestrasMedidas == 0) return null;
+        double[] r = {Math.sqrt(sumaCuadrados / muestrasMedidas), muestrasCortadas};
+        sumaCuadrados = 0; muestrasMedidas = 0; muestrasCortadas = 0;
+        return r;
+    }
+
+    private static synchronized void medir(short[] b, int n) {
+        for (int i = 0; i < n; i++) {
+            int x = b[i];
+            sumaCuadrados += (double) x * x;
+            if (x >= 32700 || x <= -32700) muestrasCortadas++;
+        }
+        muestrasMedidas += n;
+    }
+
     @Override public int leer(float[] buf) {
         int muestras = rec.read(bloque, 0, bloque.length);
         if (muestras <= 0) return 0;
+        medir(bloque, muestras);
         int k = 0;
         double ultima = 0, actual = 0;
         for (int i = 0; i < muestras; i++) {

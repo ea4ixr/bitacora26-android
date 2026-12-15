@@ -2204,6 +2204,16 @@ public class MainActivity extends Activity {
             digMotor.ponerOpciones(o);
             digMotor.ponerModo(modoDig());
             digMotor.arrancar(f);
+            FuenteAndroid.medidaYEmpezar();
+            int sesion = ++digSesion;
+            Thread vigila = new Thread(() -> {   // volumen AUTO: cada 1,5 s, mientras se escucha (también en segundo plano)
+                while (digEscuchando() && sesion == digSesion) {
+                    try { Thread.sleep(1500); } catch (InterruptedException e) { return; }
+                    try { volumenAutoRapido(); } catch (Throwable ignored) { }
+                }
+            }, "VolumenAuto");
+            vigila.setDaemon(true);
+            vigila.start();
             digComo = f.como;
             digEstado = "Escuchando (" + f.como + "). Los mensajes salen al acabar cada periodo.";
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -2217,6 +2227,7 @@ public class MainActivity extends Activity {
 
     private static volatile String digComo = "";
     private static volatile boolean digVolAuto = false;
+    private static volatile int digSesion = 0;   // cada ESCUCHAR, un vigilante de volumen nuevo
     private static volatile boolean digCortado = false;   // el último periodo llegó cortado (demasiado alto)
 
     private TextView digVolTxt;   // «Volumen N» en pantalla (se refresca solo, también cuando lo cambia AUTO)
@@ -2247,20 +2258,34 @@ public class MainActivity extends Activity {
         for (float x : a) { if (x == 0) continue; s2 += x * (double) x; n++; if (Math.abs(x) >= 32000) cortadas++; }
         if (n < 1000) return;
         double rms = Math.sqrt(s2 / n);
+        // (el ajuste AUTO ya no espera al final del periodo: lo hace volumenAutoRapido cada segundo y medio)
+    }
+
+    /**
+     * AUTO rápido: cada 1,5 s mira el sonido tal como llega de la tarjeta y corrige el volumen de datos de la emisora.
+     * Si se corta, lo baja a la mitad; si no, lo lleva hacia un nivel medio (rms ~3000) en uno o dos pasos.
+     */
+    private static void volumenAutoRapido() {
+        double[] m = FuenteAndroid.medidaYEmpezar();
+        if (m == null) return;
+        double rms = m[0];
+        long cortadas = (long) m[1];
         digCortado = cortadas > 0;
         if (!digVolAuto || !CatMovil.volumenPorCat() || CatMovil.transmite()) return;
         try {
             int v = CatMovil.volumenDatos >= 0 ? CatMovil.volumenDatos : CatMovil.leerVolumenDatos();
             if (v < 0) return;
             int nv = v;
-            if (cortadas > 0) nv = Math.min(v - 5, (int) Math.round(v * 0.6));               // se corta: bajar bastante
-            else if (rms > 6000) nv = Math.min(v - 2, (int) Math.round(v * 3000 / rms));      // alto
-            else if (rms < 1200) nv = Math.max(v + 2, Math.min(v + 15, (int) Math.round(v * 3000 / rms)));   // bajo
+            if (cortadas > 0) nv = Math.min(v - 1, v / 2);                                   // se corta: a la mitad
+            else if (rms > 6000 || rms < 1500) {                                             // alto o bajo: hacia el medio
+                double ideal = rms < 1 ? v * 2.0 : v * 3000 / rms;
+                nv = (int) Math.round(Math.max(v / 2.0, Math.min(v * 2.0 + 1, ideal)));
+                if (nv == v) nv += rms > 6000 ? -1 : 1;
+            }
             nv = Math.max(1, Math.min(100, nv));
             if (nv != v) {
                 CatMovil.ponerVolumenDatos(nv);
                 CatMovil.registro(String.format(Locale.ROOT, "Volumen de datos (08-11) AUTO: %d → %d (nivel %.0f, cortadas %d)", v, nv, rms, cortadas));
-                digEstado += " · volumen " + v + " → " + nv;
             }
         } catch (InterruptedException ignored) { }
     }
