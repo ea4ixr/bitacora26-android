@@ -256,7 +256,9 @@ final class QsoMovil {
         return 1;
     }
 
-    private static void nuevoContacto() { qsoInicio = 0; rstRecibido = ""; qsoGuardado = false; cqSeguidos = 0; }
+    private static void nuevoContacto() { qsoInicio = 0; rstRecibido = ""; qsoGuardado = false; cqSeguidos = 0; envie73 = false; }
+    /** 0.40: ya he enviado mi 73 en este contacto. */
+    static volatile boolean envie73 = false;
 
     static void accionUsuario() { ultimaAccion = System.currentTimeMillis(); }
 
@@ -430,10 +432,14 @@ final class QsoMovil {
             int paso = pasoSiguiente(msg);
             primerTurno = !esPrimerTurno(inicio, m);
             if (paso >= 0) {
+                // 0.40: si me manda RR73 (o RRR), el contacto ya va a Mi LOG; después envío mi 73
+                String ult = msg.trim().endsWith(" RR73") || msg.trim().endsWith(" RRR") ? "si" : "";
+                if (!ult.isEmpty() && !qsoGuardado) guardarContacto(m);
                 sel = paso;
                 if (!txActivo) estado = de + " te ha contestado: pulsa ACTIVAR TX para enviarle Tx" + (paso + 1);
-            } else if (txActivo && !qsoGuardado) {
-                // 0.39 (Javier): me manda 73: le contesto con mi 73 y el contacto se termina al enviarlo
+            } else if (txActivo && !envie73) {
+                // 0.39/0.40 (Javier): me manda 73: va a Mi LOG y le contesto con mi 73; se para al enviarlo
+                if (!qsoGuardado) guardarContacto(m);
                 sel = 4;
                 estado = de + " ha enviado 73: envío mi 73 para terminar.";
             } else {
@@ -464,12 +470,14 @@ final class QsoMovil {
         } else cqSeguidos = 0;
         if (!dx.isEmpty() && limpio(t).startsWith(dx + " " + miIndicativo + " ")) {
             if (qsoInicio == 0) qsoInicio = inicio;
-            // 0.39 (Javier): el contacto se termina cuando YO envío el 73. Después de mi RR73 (o RRR) toca mi 73.
+            // 0.40 (Javier): con el RR73 el contacto ya va a Mi LOG, pero no se para: siempre se envía después el 73
             if ((t.endsWith(" RR73") || t.endsWith(" RRR")) && txActivo && auto) {
+                if (!qsoGuardado) guardarContacto(p.modo());
                 sel = 4;
-                estado = "Enviado " + (t.endsWith(" RRR") ? "RRR" : "RR73") + ": ahora envío 73 para terminar el contacto.";
+                estado = "Contacto con " + dx + " guardado en Mi LOG: envío 73 para terminar.";
                 actualizarPlan();
             } else if (t.endsWith(" 73") || ((t.endsWith(" RR73") || t.endsWith(" RRR")) && !txActivo)) {
+                if (t.endsWith(" 73")) envie73 = true;
                 if (!qsoGuardado) guardarContacto(p.modo());
                 if (!t.endsWith(" RRR") && txActivo) {
                     txActivo = false;
