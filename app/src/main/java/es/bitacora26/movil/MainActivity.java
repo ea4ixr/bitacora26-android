@@ -59,13 +59,15 @@ import java.util.Map;
 import java.util.TimeZone;
 
 /**
- * Bitácora 26 móvil. Cinco pestañas abajo (Contacto, Mi LOG, En el aire, Radioclub, Más), como en la propuesta.
+ * Bitácora 26 móvil. Cinco pestañas abajo (Contacto, Mi LOG, Digitales, Radioclub, Más).
+ * 0.38 (Javier): la Emisora se abre desde Contacto; Clúster y Propagación, desde Más; «En el aire» pasa a ser «Digitales».
+ * Por dentro las cuatro siguen siendo la pantalla "AIRE" (aireVista dice cuál se ve), para no cambiar cómo funcionan.
  * Reglas del PC: hora guardada en UTC, indicativos en mayúsculas, RST solo números, operador en cada contacto,
  * en CB nunca se consulta QRZ.com, y primero los datos propios.
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.37";
+    static final String VERSION = "0.38";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -288,6 +290,7 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if ("ACTIVIDADES".equals(pantalla) || "CONFIRMACIONES".equals(pantalla) || "SERVICIOS".equals(pantalla)) mostrar("MAS");
+        else if ("AIRE".equals(pantalla) && "MAS".equals(pestanaDe("AIRE"))) mostrar("MAS");   // 0.38: Clúster y Propagación vuelven a Más
         else if (!"CONTACTO".equals(pantalla)) mostrar("CONTACTO");
         else super.onBackPressed();
     }
@@ -484,12 +487,17 @@ public class MainActivity extends Activity {
 
     private String pestanaDe(String p) {
         if ("ACTIVIDADES".equals(p) || "CONFIRMACIONES".equals(p) || "SERVICIOS".equals(p) || "LISTACB".equals(p)) return "MAS";
+        if ("AIRE".equals(p)) {   // 0.38: la Emisora está en Contacto; Clúster y Propagación, en Más
+            String v = prefs.getString("aireVista", "DIGITALES");
+            if ("EMISORA".equals(v)) return "CONTACTO";
+            if ("CLUSTER".equals(v) || "PROPAGACION".equals(v)) return "MAS";
+        }
         return p;
     }
 
     private void pintarBarra() {
         barra.removeAllViews();
-        String[][] items = {{"CONTACTO", "+", "Contacto"}, {"LOG", "L", "Mi LOG"}, {"AIRE", "((", "En el aire"}, {"RADIOCLUB", "RC", "Radioclub"}, {"MAS", "···", "Más"}};
+        String[][] items = {{"CONTACTO", "+", "Contacto"}, {"LOG", "L", "Mi LOG"}, {"AIRE", "((", "Digitales"}, {"RADIOCLUB", "RC", "Radioclub"}, {"MAS", "···", "Más"}};
         String actual = pestanaDe(pantalla);
         for (String[] it : items) {
             boolean si = it[0].equals(actual);
@@ -506,7 +514,10 @@ public class MainActivity extends Activity {
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, dp(3), 0, 0);
             b.addView(t);
-            b.setOnClickListener(v -> mostrar(it[0]));
+            b.setOnClickListener(v -> {
+                if ("AIRE".equals(it[0])) prefs.edit().putString("aireVista", "DIGITALES").apply();   // 0.38: la pestaña es Digitales
+                mostrar(it[0]);
+            });
             barra.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }
     }
@@ -544,6 +555,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams pfr = new LinearLayout.LayoutParams(-1, -2);
         pfr.bottomMargin = dp(10);
         contenido.addView(franja, pfr);
+
+        // 0.38 (Javier): la Emisora (CAT) se abre desde aquí
+        boolean conectada = CatMovil.abierta();
+        Button emi = boton(conectada ? "Emisora · conectada" : "Emisora", TARJETA, conectada ? VERDE : TEXTO);
+        emi.setTextSize(14);
+        emi.setBackground(fondo(TARJETA, conectada ? VERDE : BORDE, 12));
+        emi.setOnClickListener(v -> abrirAire("EMISORA"));
+        LinearLayout.LayoutParams pem = new LinearLayout.LayoutParams(-1, dp(46));
+        pem.bottomMargin = dp(10);
+        contenido.addView(emi, pem);
 
         // HF / CB y ON AIR en la misma fila
         LinearLayout fila = new LinearLayout(this);
@@ -1471,12 +1492,30 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ EN EL AIRE y RADIOCLUB (siguientes tandas)
 
+    /** 0.38: abre una de las vistas de la pantalla "AIRE" (Digitales, Emisora, Clúster o Propagación). */
+    private void abrirAire(String vista) {
+        prefs.edit().putString("aireVista", vista).apply();
+        mostrar("AIRE");
+    }
+
     private void pantallaAire() {
-        contenido.addView(titulo("En el aire"));
-        LinearLayout t = tarjeta();
-        t.addView(texto(onAir ? "ON AIR: estás en el Cluster de Bitácora 26 como " + indicativoOnAir() : "No estás ON AIR", 16, onAir ? ROJO : TEXTO, true));
-        t.addView(texto("El botón ON AIR está en la pestaña Contacto, al lado de HF y CB.", 13, GRIS, false));
-        contenido.addView(t, separado(8));
+        String vista = prefs.getString("aireVista", "DIGITALES");
+        boolean deMas = "CLUSTER".equals(vista) || "PROPAGACION".equals(vista);
+        contenido.addView(titulo("EMISORA".equals(vista) ? "Emisora" : "CLUSTER".equals(vista) ? "Clúster"
+                : "PROPAGACION".equals(vista) ? "Propagación" : "Digitales"));
+        if ("EMISORA".equals(vista) || deMas) {   // 0.38: se vuelve a donde se abrió
+            Button vol = boton(deMas ? "‹ Volver a Más" : "‹ Volver a Contacto", TARJETA, TEXTO);
+            vol.setTextSize(13);
+            vol.setBackground(fondo(TARJETA, BORDE, 12));
+            vol.setOnClickListener(v -> mostrar(deMas ? "MAS" : "CONTACTO"));
+            contenido.addView(vol, new LinearLayout.LayoutParams(-2, dp(42)));
+        }
+        if (deMas) {
+            LinearLayout t = tarjeta();
+            t.addView(texto(onAir ? "ON AIR: estás en el Cluster de Bitácora 26 como " + indicativoOnAir() : "No estás ON AIR", 16, onAir ? ROJO : TEXTO, true));
+            t.addView(texto("El botón ON AIR está en la pestaña Contacto, al lado de HF y CB.", 13, GRIS, false));
+            contenido.addView(t, separado(8));
+        }
 
         // 0.36: con la emisora conectada o escuchando FT8, siempre a mano: desconectar la emisora y cerrar todo
         if (CatMovil.abierta() || digEscuchando()) {
@@ -1499,25 +1538,8 @@ public class MainActivity extends Activity {
             contenido.addView(fila, separado(4));
         }
 
-        // Clúster o Propagación
-        String vista = prefs.getString("aireVista", "CLUSTER");
-        LinearLayout cambio = new LinearLayout(this);
-        cambio.setOrientation(LinearLayout.HORIZONTAL);
-        cambio.setBaselineAligned(false);
-        // 0.37 (Javier): las palabras no se cortan por cualquier sitio: «Propa-gación» en dos líneas y «Emisora» entera
-        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propa-\ngación"}, {"EMISORA", "Emisora"}, {"DIGITALES", "FT8"}}) {
-            Button b = ficha(v[1], v[0].equals(vista));
-            b.setMinWidth(0);
-            b.setMinimumWidth(0);
-            b.setPadding(dp(2), 0, dp(2), 0);
-            if (Build.VERSION.SDK_INT >= 23) b.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
-            b.setOnClickListener(x -> { prefs.edit().putString("aireVista", v[0]).apply(); mostrar("AIRE"); });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1);
-            p.rightMargin = dp(6);
-            cambio.addView(b, p);
-        }
-        contenido.addView(cambio, separado(12));
-
+        // 0.38: ya no hay fila de Clúster / Propagación / Emisora / FT8 (cada una se abre desde su sitio)
+        if (!"EMISORA".equals(vista) && !deMas) vista = "DIGITALES";
         if ("DIGITALES".equals(vista)) {
             if (aireEnMarcha) pararAire();
             pantallaDigitales();
@@ -1530,10 +1552,6 @@ public class MainActivity extends Activity {
         }
         if ("PROPAGACION".equals(vista)) pantallaPropagacion(); else pantallaCluster();
         arrancarAire();
-
-        TextView n = texto("En las siguientes versiones de la app llegan aquí: FT8 y FT4 con tu emisora.", 13, GRIS, false);
-        n.setPadding(0, dp(18), 0, 0);
-        contenido.addView(n);
     }
 
     // ------------------------------------------------------------------ EN EL AIRE: Emisora (CAT por el cable USB, 0.35)
@@ -2672,7 +2690,7 @@ public class MainActivity extends Activity {
         t.removeAllViews();
         t.addView(texto("TRANSMITIR", 12, GRIS, true));
         if (!CatMovil.abierta()) {
-            t.addView(texto("Para transmitir, conecta la emisora en En el aire → Emisora.", 13, TEXTO, false));
+            t.addView(texto("Para transmitir, conecta la emisora en Contacto → Emisora.", 13, TEXTO, false));
             return;
         }
         boolean tx = QsoMovil.emisor().transmitiendo();
@@ -4740,6 +4758,10 @@ public class MainActivity extends Activity {
         int ncb = db.tamListaCb();
         if (ncb > 0) opcionMas("Lista BANDA CIUDADANA: " + ncb + " indicativos", "Llega del PC: en CB pone solos el nombre y el QTH · toca para verla", () -> { buscaListaCb = ""; mostrar("LISTACB"); });
         opcionMas("Confirmaciones", "Llegan del PC, o bájalas aquí de eQSL, LoTW y QRZ.com", () -> mostrar("CONFIRMACIONES"));
+        // 0.38 (Javier): Clúster y Propagación están aquí (antes en «En el aire»)
+        contenido.addView(rotulo("CLÚSTER Y PROPAGACIÓN"));
+        opcionMas("Clúster", "Estaciones de Bitácora 26 y avisos de los clústeres DX", () -> abrirAire("CLUSTER"));
+        opcionMas("Propagación", "Quién te oye y a quién oyes (PSK Reporter)", () -> abrirAire("PROPAGACION"));
         contenido.addView(rotulo("CLUSTER (ON AIR)"));
         if (nube.conectada()) opcionMas("Cuenta de Bitácora 26: " + nube.cuenta(), "Para salir en el Cluster con ON AIR · pulsa para desconectar", this::desconectarCuenta);
         else opcionMas("Conectar mi cuenta de Bitácora 26", "Solo hace falta para salir en el Cluster con ON AIR", this::conectarCuenta);

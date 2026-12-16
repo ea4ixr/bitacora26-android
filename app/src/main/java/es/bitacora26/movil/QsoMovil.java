@@ -255,7 +255,7 @@ final class QsoMovil {
 
     /** Por qué no se puede transmitir ahora (null = se puede). */
     static String motivoNoTransmitir() {
-        if (!CatMovil.abierta()) return "Para transmitir hay que conectar la emisora (En el aire → Emisora).";
+        if (!CatMovil.abierta()) return "Para transmitir hay que conectar la emisora (Contacto → Emisora).";
         if (miIndicativo.length() < 3) return "Configura tu indicativo de operador antes de transmitir.";
         long dial = CatMovil.frecuencia();
         if (dial <= 0) return "No sé en qué frecuencia está la emisora: no se transmite.";
