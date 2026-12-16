@@ -2230,6 +2230,7 @@ public class MainActivity extends Activity {
         contenido.addView(digTx, separado(10));
 
         // Ajustes (plegados)
+        digVolAuto = prefs.getBoolean("digVolAuto", false);   // el AUTO del volumen funciona aunque los ajustes estén plegados
         boolean abierto = prefs.getBoolean("digAjustes", false);
         Button aj = boton("Ajustes   " + (abierto ? "▲" : "▼"), TARJETA, TEXTO);
         aj.setTextSize(14);
