@@ -15,6 +15,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
@@ -1496,10 +1497,15 @@ public class MainActivity extends Activity {
         LinearLayout cambio = new LinearLayout(this);
         cambio.setOrientation(LinearLayout.HORIZONTAL);
         cambio.setBaselineAligned(false);
-        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propagación"}, {"EMISORA", "Emisora"}, {"DIGITALES", "FT8"}}) {
+        // 0.37 (Javier): las palabras no se cortan por cualquier sitio: «Propa-gación» en dos líneas y «Emisora» entera
+        for (String[] v : new String[][]{{"CLUSTER", "Clúster"}, {"PROPAGACION", "Propa-\ngación"}, {"EMISORA", "Emisora"}, {"DIGITALES", "FT8"}}) {
             Button b = ficha(v[1], v[0].equals(vista));
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setPadding(dp(2), 0, dp(2), 0);
+            if (Build.VERSION.SDK_INT >= 23) b.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
             b.setOnClickListener(x -> { prefs.edit().putString("aireVista", v[0]).apply(); mostrar("AIRE"); });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1);
             p.rightMargin = dp(6);
             cambio.addView(b, p);
         }
@@ -2754,6 +2760,14 @@ public class MainActivity extends Activity {
         fp.addView(af, la);
         fp.addView(pa, new LinearLayout.LayoutParams(0, dp(56), 2));
         t.addView(fp, separado(6));
+        // El volumen multimedia del móvil también baja el sonido que va por la tarjeta USB a la emisora
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        int vm = am.getStreamVolume(AudioManager.STREAM_MUSIC), vmax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (vm < vmax) {
+            TextView av = texto("Volumen multimedia del móvil al " + (vmax > 0 ? vm * 100 / vmax : 0) + " %: el sonido hacia la emisora sale más bajo"
+                    + (vm == 0 ? " (a 0 NO sale nada)" : "") + ". Súbelo al máximo con los botones de volumen.", 12, vm == 0 ? ROJO : NARANJA, vm == 0);
+            t.addView(av, separado(6));
+        }
         TextView est = texto(QsoMovil.estado, 13, tx ? ROJO : NARANJA, tx);
         t.addView(est, separado(6));
         // Lo último que se ha transmitido
