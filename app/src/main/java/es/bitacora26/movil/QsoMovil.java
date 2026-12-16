@@ -346,6 +346,21 @@ final class QsoMovil {
     static synchronized void recibido(long inicio, GeneradorFtx.Modo m, List<DescodificadorFt8.Resultado> r) {
         emisor().descodificado(inicio);
         if (inicio != secuenciaInicio) { secuenciaInicio = inicio; secuenciaVistos.clear(); }
+        // 0.37 (Javier): lo que manda la estación con la que hablo, junto a lo que envío yo
+        if (!dx.isEmpty()) {
+            boolean hay = false;
+            for (DescodificadorFt8.Resultado x : r) {
+                String msg = x.mensaje();
+                if (!dx.equals(emisorDe(msg))) continue;
+                synchronized (enviados) {
+                    boolean ya = false;
+                    for (Object[] e : enviados) if (((Long) e[0]) == inicio && msg.equals(e[1])) { ya = true; break; }
+                    if (!ya) { enviados.add(0, new Object[]{inicio, msg, m, "RX"}); hay = true; }
+                    while (enviados.size() > 40) enviados.remove(enviados.size() - 1);
+                }
+            }
+            if (hay) alCambiar.run();
+        }
         if (miIndicativo.length() < 3) return;
         for (DescodificadorFt8.Resultado x : r) {
             String msg = x.mensaje();
@@ -387,7 +402,7 @@ final class QsoMovil {
     private static synchronized void transmitido(long inicio, EmisorDigitales.Plan p, boolean completo) {
         if (p == null) { estado = "Afinar terminado."; return; }
         synchronized (enviados) {
-            enviados.add(0, new Object[]{inicio, p.texto(), p.modo()});
+            enviados.add(0, new Object[]{inicio, p.texto(), p.modo(), "TX"});
             while (enviados.size() > 40) enviados.remove(enviados.size() - 1);
         }
         if (!completo) { estado = "Transmisión cortada."; return; }

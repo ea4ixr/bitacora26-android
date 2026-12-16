@@ -425,8 +425,11 @@ public class MainActivity extends Activity {
     }
 
     /** Pantalla con desplazamiento normal (todas menos Mi LOG, que lleva el mapa fijo). */
+    private ScrollView svActual;   // el desplazamiento de la pantalla que se ve
+
     private void pantallaConScroll() {
         ScrollView sv = new ScrollView(this);
+        svActual = sv;
         sv.setFillViewport(true);
         contenido = new LinearLayout(this);
         contenido.setOrientation(LinearLayout.VERTICAL);
@@ -455,6 +458,9 @@ public class MainActivity extends Activity {
             getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // sigue escuchando, pero la pantalla ya se puede apagar
         soltarPtt();
         ui.removeCallbacks(refrescoCat);
+        // 0.37 (Javier): en «En el aire», al volver a pintar la misma pantalla (filtros, botones, encender la pantalla)
+        // se queda donde estaba, sin subir arriba del todo
+        int volverA = "AIRE".equals(p) && p.equals(pantalla) && svActual != null ? svActual.getScrollY() : -1;
         pantalla = p;
         marco.removeAllViews();
         mapa = null;
@@ -471,6 +477,7 @@ public class MainActivity extends Activity {
                 case "LISTACB": pantallaListaCb(); break;
                 default: pantallaContacto();
             }
+            if (volverA > 0 && svActual != null) { ScrollView sv = svActual; sv.post(() -> sv.scrollTo(0, volverA)); }
         }
         pintarBarra();
     }
@@ -2786,13 +2793,18 @@ public class MainActivity extends Activity {
         // Lo último que se ha transmitido
         SimpleDateFormat hms = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
         hms.setTimeZone(TimeZone.getTimeZone("UTC"));
+        // Lo que envío yo (amarillo) y lo que me contesta la estación (rojo si es para mí): las 10 últimas líneas
         synchronized (QsoMovil.enviados) {
-            for (int i = 0; i < Math.min(3, QsoMovil.enviados.size()); i++) {
+            for (int i = 0; i < Math.min(10, QsoMovil.enviados.size()); i++) {
                 Object[] e = QsoMovil.enviados.get(i);
-                TextView l = texto("TX " + hms.format(new Date((Long) e[0])) + "  " + e[1], 12, OSCURO, false);
-                l.setTypeface(Typeface.MONOSPACE);
+                boolean rx = e.length > 3 && "RX".equals(e[3]);
+                String txt = (String) e[1];
+                boolean paraMi = rx && QsoMovil.mencionaMiIndicativo(txt);
+                TextView l = texto((rx ? "RX " : "TX ") + hms.format(new Date((Long) e[0])) + "  " + txt, 12, rx && !paraMi ? TEXTO : OSCURO, paraMi);
+                l.setTypeface(Typeface.MONOSPACE, paraMi ? Typeface.BOLD : Typeface.NORMAL);
                 l.setPadding(dp(6), dp(3), dp(6), dp(3));
-                l.setBackground(fondo(Color.rgb(0xFF, 0xFF, 0x00), 0, 6));   // amarillo: mensaje transmitido (como WSJT-X)
+                l.setBackground(rx ? (paraMi ? fondo(Color.rgb(0xFF, 0x66, 0x66), 0, 6) : fondo(TARJETA, BORDE, 6))
+                        : fondo(Color.rgb(0xFF, 0xFF, 0x00), 0, 6));   // amarillo: lo que transmito (como WSJT-X); rojo: me contesta
                 t.addView(l, separado(2));
             }
         }
