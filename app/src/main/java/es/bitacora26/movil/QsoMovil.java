@@ -95,10 +95,19 @@ final class QsoMovil {
         if (c == null) throw new Exception("la app no está preparada");
         AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
         AudioDeviceInfo usb = null;
+        StringBuilder vistos = new StringBuilder();
         for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
             int ty = d.getType();
-            if (ty == AudioDeviceInfo.TYPE_USB_DEVICE || ty == AudioDeviceInfo.TYPE_USB_HEADSET) usb = d;
+            if (ty == AudioDeviceInfo.TYPE_USB_DEVICE || ty == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                usb = d;
+                vistos.append(vistos.length() > 0 ? " | " : "").append(d.getProductName()).append(" (tipo ").append(ty).append(", id ").append(d.getId()).append(")");
+            }
         }
+        // Para revisar: por qué salida USB va el sonido hacia la emisora y el volumen multimedia
+        int vm = am.getStreamVolume(AudioManager.STREAM_MUSIC), vmax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        CatMovil.registro("TX: salidas USB vistas: " + (vistos.length() == 0 ? "ninguna" : vistos)
+                + (usb != null ? " · se usa: " + usb.getProductName() + " (id " + usb.getId() + ")" : "")
+                + " · volumen multimedia " + vm + "/" + vmax + " · nivel TX " + nivel);
         if (usb == null) throw new Exception("no encuentro la salida de la tarjeta de sonido USB (el sonido no puede ir a la emisora)");
         int fs = 48000;
         int min = AudioTrack.getMinBufferSize(fs, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
