@@ -1576,10 +1576,23 @@ public class MainActivity extends Activity {
         LinearLayout t = tarjeta();
         t.addView(texto("Conectar la emisora", 18, NARANJA, true));
         t.addView(texto("Enchufa el cable USB de la emisora al móvil o la tablet (con un adaptador OTG si hace falta).", 13, GRIS, false));
+        CatMovil.cableElegido = prefs.getString("catCable", "");
         android.hardware.usb.UsbDevice d = CatMovil.cableEnchufado(this);
         TextView cable = texto(d == null ? "○ No hay ningún cable de emisora enchufado" : "● " + CatMovil.nombreCable(this, d), 15, d == null ? GRIS : VERDE, true);
         cable.setPadding(0, dp(10), 0, 0);
         t.addView(cable);
+        // Si hay varios aparatos USB que parecen cables (por ejemplo con un hub), se elige cuál es el de la emisora
+        List<android.hardware.usb.UsbDevice> cables = CatMovil.cablesEnchufados(this);
+        if (cables.size() > 1) {
+            t.addView(texto("Hay " + cables.size() + " aparatos USB. Toca el de la emisora:", 13, TEXTO, false), separado(8));
+            for (android.hardware.usb.UsbDevice c : cables) {
+                boolean es = d != null && c.getDeviceId() == d.getDeviceId();
+                Button bc = ficha(CatMovil.nombreCable(this, c), es);
+                bc.setTextSize(13);
+                bc.setOnClickListener(v -> { prefs.edit().putString("catCable", CatMovil.claveCable(c)).apply(); mostrar("AIRE"); });
+                t.addView(bc, separado(4));
+            }
+        }
         Button mirar = ficha("Volver a mirar", false);
         mirar.setOnClickListener(v -> mostrar("AIRE"));
         t.addView(mirar, separado(8));

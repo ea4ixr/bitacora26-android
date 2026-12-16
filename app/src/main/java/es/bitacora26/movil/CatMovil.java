@@ -83,12 +83,36 @@ final class CatMovil {
 
     static boolean abierta() { return rig != null; }
 
-    /** El primer cable de emisora enchufado al móvil (o null). */
-    static UsbDevice cableEnchufado(Context c) {
+    /** El cable que ha elegido el usuario cuando hay varios (vendor:product), o "" = el primero. */
+    static volatile String cableElegido = "";
+
+    static String claveCable(UsbDevice d) { return d.getVendorId() + ":" + d.getProductId(); }
+
+    /**
+     * Los cables de emisora enchufados, los buenos primero. Se quitan los que no tienen ningún puerto (por ejemplo el
+     * «USB BillBoard» que enseñan algunos adaptadores y hubs USB-C: no es un cable de emisora). Primero los chips de
+     * siempre (Silicon Labs CP210x de Yaesu e Icom, FTDI, CH340, Prolific) y al final los genéricos (CDC).
+     */
+    static java.util.List<UsbDevice> cablesEnchufados(Context c) {
+        java.util.List<UsbDevice> buenos = new java.util.ArrayList<>(), genericos = new java.util.ArrayList<>();
         UsbManager m = (UsbManager) c.getSystemService(Context.USB_SERVICE);
-        if (m == null) return null;
-        for (UsbDevice d : m.getDeviceList().values()) if (PuertoSerie.controlador(m, d) != null) return d;
-        return null;
+        if (m == null) return buenos;
+        for (UsbDevice d : m.getDeviceList().values()) {
+            UsbSerialDriver dr = PuertoSerie.controlador(m, d);
+            if (dr == null || dr.getPorts().isEmpty()) continue;
+            String nombre = d.getProductName() == null ? "" : d.getProductName().toLowerCase(Locale.ROOT);
+            if (nombre.contains("billboard")) continue;
+            if (dr instanceof com.hoho.android.usbserial.driver.CdcAcmSerialDriver) genericos.add(d); else buenos.add(d);
+        }
+        buenos.addAll(genericos);
+        return buenos;
+    }
+
+    /** El cable de la emisora (el elegido si hay varios; si no, el mejor), o null. */
+    static UsbDevice cableEnchufado(Context c) {
+        java.util.List<UsbDevice> l = cablesEnchufados(c);
+        for (UsbDevice d : l) if (claveCable(d).equals(cableElegido)) return d;
+        return l.isEmpty() ? null : l.get(0);
     }
 
     /** Cuántos puertos tiene el cable (la FT-891 trae 2: el primero, Enhanced, es el del CAT). */

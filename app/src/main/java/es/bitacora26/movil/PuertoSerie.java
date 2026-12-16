@@ -62,6 +62,7 @@ final class PuertoSerie implements AutoCloseable {
         int n = 0;
         try { n = Integer.parseInt(puerto.replaceAll("[^0-9]", "")); } catch (Exception ignored) { }
         List<UsbSerialPort> ps = dr.getPorts();
+        if (ps.isEmpty()) throw new Exception("ese aparato USB no es un cable de emisora (no tiene ningún puerto)");
         if (n < 0 || n >= ps.size()) throw new Exception("el cable no tiene el puerto " + puerto);
         conexion = m.openDevice(d);
         if (conexion == null) throw new Exception("Android no deja abrir el cable USB");
