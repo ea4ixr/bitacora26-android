@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.38";
+    static final String VERSION = "0.39";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -560,9 +560,10 @@ public class MainActivity extends Activity {
 
         // 0.38 (Javier): la Emisora (CAT) se abre desde aquí
         boolean conectada = CatMovil.abierta();
-        Button emi = boton(conectada ? "Emisora · conectada" : "Emisora", TARJETA, conectada ? VERDE : TEXTO);
+        // 0.39 (Javier): ámbar sin conectar; verde con letra negra conectada (como ACTIVAR TX)
+        Button emi = boton(conectada ? "Emisora · conectada" : "Emisora", conectada ? VERDE : NARANJA, OSCURO);
         emi.setTextSize(14);
-        emi.setBackground(fondo(TARJETA, conectada ? VERDE : BORDE, 12));
+        emi.setBackground(fondo(conectada ? VERDE : NARANJA, 0, 12));
         emi.setOnClickListener(v -> abrirAire("EMISORA"));
         LinearLayout.LayoutParams pem = new LinearLayout.LayoutParams(-1, dp(46));
         pem.bottomMargin = dp(10);
@@ -1077,6 +1078,7 @@ public class MainActivity extends Activity {
 
         // La lista: lo único que se mueve
         ScrollView sv = new ScrollView(this);
+        svLog = sv;   // 0.39: tocar un punto del mapa lleva la lista hasta ese contacto
         LinearLayout lista = new LinearLayout(this);
         lista.setOrientation(LinearLayout.VERTICAL);
         lista.setPadding(0, 0, 0, dp(12));
@@ -1208,12 +1210,18 @@ public class MainActivity extends Activity {
             Toast.makeText(this, q.indicativo + ": no tiene locator ni QTH que se encuentre en el mapa", Toast.LENGTH_SHORT).show();
         }
         mapa.invalidate();
-        // Marcar la fila elegida (sin mover el mapa ni la lista)
+        // Marcar la fila elegida
         for (Map.Entry<String, View> e : filasLog.entrySet()) {
             boolean el = e.getKey().equals(q.uuid);
             e.getValue().setBackground(fondo(el ? Color.rgb(19, 36, 58) : TARJETA, el ? AZUL : BORDE, 10));
         }
+        // 0.39 (Javier): al tocar el punto en el mapa, la lista va sola hasta ese contacto
+        View f = filasLog.get(q.uuid);
+        ScrollView sv = svLog;
+        if (!desdeLista && f != null && sv != null) sv.post(() -> sv.smoothScrollTo(0, Math.max(0, f.getTop() - dp(6))));
     }
+
+    private ScrollView svLog;
 
 
     private void opcionesQso(Db.Qso q) {
@@ -2136,7 +2144,7 @@ public class MainActivity extends Activity {
             mostrar("AIRE");
         });
         fm.addView(esc, new LinearLayout.LayoutParams(0, dp(46), 1.3f));
-        contenido.addView(fm);
+        contenido.addView(fm, separado(10));   // 0.39: separado de «Desconectar emisora / Cerrar todo»
         if (!permiso) contenido.addView(texto("Toca ESCUCHAR y deja que Bitácora 26 use el sonido de la tarjeta USB.", 12, NARANJA, false), separado(6));
         else if (tarjetaUsb == null) contenido.addView(texto("No veo la tarjeta de sonido USB. Enchúfala (con el divisor si también llevas el cable del CAT) y vuelve a entrar.", 12, NARANJA, false), separado(6));
 
@@ -2217,11 +2225,10 @@ public class MainActivity extends Activity {
         digLista.setOrientation(LinearLayout.VERTICAL);
         digLista.setBackground(fondo(LISTA, BORDE, 12));
         digLista.setPadding(dp(1), dp(1), dp(1), dp(1));
-        if ("MIO".equals(filtro)) {
-            // 0.38 (Javier): «Me llaman» con 10 líneas a la vista, que se deslizan
-            contenido.addView(dentroDeScroll(digLista, dp(10 * 38)), separado(6));
+        // 0.38/0.39 (Javier): 10 líneas a la vista; lo más antiguo de la sesión, deslizando dentro de la lista
+        contenido.addView(dentroDeScroll(digLista, dp(10 * 39)), separado(6));
+        if ("MIO".equals(filtro))
             contenido.addView(texto("Rojo: te llama y aún no le has contestado · Ámbar: a medias · Al guardarse en Mi LOG, desaparece.", 11, GRIS, false), separado(4));
-        } else contenido.addView(digLista, separado(6));
         pintarDig();
 
         // Contacto, botones y registro de la sesión
@@ -2856,9 +2863,9 @@ public class MainActivity extends Activity {
             if (QsoMovil.emisor().afinando()) avisoTx(QsoMovil.afinar(false));
             else conConfirmacion(() -> avisoTx(QsoMovil.afinar(true)));
         });
-        Button cq = boton("LLAMAR CQ", LISTA, NARANJA);
+        Button cq = boton("LLAMAR CQ", NARANJA, FONDO);   // 0.39: ámbar con letra azul oscuro
         cq.setTextSize(14);
-        cq.setBackground(fondo(LISTA, NARANJA, 12));
+        cq.setBackground(fondo(NARANJA, 0, 12));
         cq.setOnClickListener(v -> conConfirmacion(() -> avisoTx(QsoMovil.llamarCq())));
         boolean enMarcha = QsoMovil.txActivo || tx || afinando;
         Button act = boton(enMarcha ? "■ PARAR" : "ACTIVAR TX", enMarcha ? ROJO : VERDE, enMarcha ? Color.WHITE : OSCURO);
@@ -2946,6 +2953,26 @@ public class MainActivity extends Activity {
      * estación (el contacto más reciente arriba; dentro, por orden de hora). No se borra hasta cerrar la app.
      */
     @SuppressWarnings("unchecked")
+    private static final java.util.Set<String> regAbiertos = new java.util.HashSet<>();   // contactos terminados abiertos
+
+    /** 0.39: tocar un contacto a medias en el registro: se vuelve a elegir esa estación para seguir. */
+    private void seguirContacto(String quien, List<Object[]> ls) {
+        Object[] rx = null, tx = null;
+        for (Object[] e : ls) { if ("RX".equals(e[2])) rx = e; else tx = e; }
+        String r;
+        if (rx != null && rx.length > 5 && rx[5] != null) {
+            r = QsoMovil.elegir((Long) rx[0], (String) rx[1], (Integer) rx[3], (Double) rx[4], (digitales.GeneradorFtx.Modo) rx[5]);
+        } else if (tx != null && tx.length > 5 && tx[5] != null) {
+            // Solo le he llamado yo: su turno es el contrario al mío
+            digitales.GeneradorFtx.Modo md = (digitales.GeneradorFtx.Modo) tx[5];
+            long per = md == digitales.GeneradorFtx.Modo.FT4 ? 7500 : 15000;
+            r = QsoMovil.elegir((Long) tx[0] + per, "CQ " + quien, -99, (Double) tx[4], md);
+        } else r = "No tengo datos de " + quien + " para seguir el contacto.";
+        Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
+        pintarTx();
+        pintarDig();
+    }
+
     private void pintarRegistro(LinearLayout t) {
         SimpleDateFormat hms = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
         hms.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -2958,22 +2985,36 @@ public class MainActivity extends Activity {
                 grupos.add(new Object[]{e.getKey(), l, ((long[]) g[1])[0], ((boolean[]) g[2])[0]});
             }
         }
+        grupos.removeIf(g -> "CQ".equals(g[0]));   // 0.39: mis CQ no se ven
         grupos.sort((a, b) -> Long.compare((Long) b[2], (Long) a[2]));
         t.addView(texto("REGISTRO DE LA SESIÓN (TX y RX de mis contactos)", 11, GRIS, true), separado(12));
         LinearLayout caja = new LinearLayout(this);
         caja.setOrientation(LinearLayout.VERTICAL);
         caja.setBackground(fondo(LISTA, BORDE, 12));
         caja.setPadding(dp(10), dp(6), dp(10), dp(6));
+        SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.ROOT);
+        hm.setTimeZone(TimeZone.getTimeZone("UTC"));
         int lineas = 0;
         for (Object[] g : grupos) {
             String quien = (String) g[0];
             boolean guardado = (Boolean) g[3];
+            List<Object[]> ls = (List<Object[]>) g[1];
+            // 0.39 (Javier): terminado = plegado (se abre al tocarlo); a medias = tocarlo sigue el contacto
+            boolean abierto = !guardado || regAbiertos.contains(quien);
             LinearLayout cab = new LinearLayout(this);
             cab.setOrientation(LinearLayout.HORIZONTAL);
-            cab.addView(texto("CQ".equals(quien) ? "Mis CQ" : quien, 12, TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1));
-            if (!"CQ".equals(quien)) cab.addView(texto(guardado ? "Terminado · en Mi LOG" : "A medias", 12, guardado ? VERDE : NARANJA, true));
-            caja.addView(cab, separado(lineas == 0 ? 2 : 10));
-            for (Object[] e : (List<Object[]>) g[1]) {
+            cab.setGravity(Gravity.CENTER_VERTICAL);
+            cab.setMinimumHeight(dp(36));
+            boolean esDx = quien.equals(QsoMovil.dx);
+            cab.addView(texto(quien + (guardado ? "  " + hm.format(new Date((Long) ls.get(0)[0])) + " UTC" : ""), 13, esDx ? NARANJA : TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1));
+            cab.addView(texto(guardado ? "Terminado · en Mi LOG " + (abierto ? "▲" : "▼") : esDx ? "En curso" : "A medias · tocar para seguir",
+                    12, guardado ? VERDE : NARANJA, true));
+            cab.setOnClickListener(v -> {
+                if (guardado) { if (!regAbiertos.remove(quien)) regAbiertos.add(quien); pintarTx(); }
+                else seguirContacto(quien, ls);
+            });
+            caja.addView(cab, separado(lineas == 0 ? 0 : 6));
+            if (abierto) for (Object[] e : ls) {
                 boolean rx = "RX".equals(e[2]);
                 TextView l = texto((rx ? "RX " : "TX ") + hms.format(new Date((Long) e[0])) + "  " + e[1], 12, rx ? VERDE : ROJO_CLARO, false);
                 l.setTypeface(Typeface.MONOSPACE);
@@ -2982,7 +3023,7 @@ public class MainActivity extends Activity {
             }
             lineas++;
         }
-        if (grupos.isEmpty()) caja.addView(texto("Aquí se apunta lo que envías y lo que te contestan, agrupado por contacto.", 12, GRIS, false));
+        if (grupos.isEmpty()) caja.addView(texto("Aquí se apunta lo que envías y lo que te contestan, agrupado por contacto. Toca un contacto a medias para seguirlo.", 12, GRIS, false));
         if (lineas > 12) t.addView(dentroDeScroll(caja, dp(300)), separado(4));   // muchas líneas: se desliza
         else t.addView(caja, separado(4));
     }

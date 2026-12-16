@@ -68,14 +68,18 @@ final class QsoMovil {
     static final java.util.LinkedHashMap<String, Object[]> registro = new java.util.LinkedHashMap<>();
 
     @SuppressWarnings("unchecked")
-    static void anotar(String quien, long inicio, String texto, String tipo) {
+    static void anotar(String quien, long inicio, String texto, String tipo) { anotar(quien, inicio, texto, tipo, -99, 0, null); }
+
+    /** Con la señal (dB), los Hz y el modo, para poder seguir el contacto tocándolo en el registro (0.39). */
+    @SuppressWarnings("unchecked")
+    static void anotar(String quien, long inicio, String texto, String tipo, int snr, double hz, GeneradorFtx.Modo modo) {
         if (quien == null || quien.isEmpty()) return;
         synchronized (registro) {
             Object[] g = registro.get(quien);
             if (g == null) { g = new Object[]{new java.util.ArrayList<Object[]>(), new long[1], new boolean[1]}; registro.put(quien, g); }
             java.util.List<Object[]> l = (java.util.List<Object[]>) g[0];
             for (Object[] e : l) if (((Long) e[0]) == inicio && texto.equals(e[1])) return;   // ya está
-            l.add(new Object[]{inicio, texto, tipo});
+            l.add(new Object[]{inicio, texto, tipo, snr, hz, modo});
             ((long[]) g[1])[0] = System.currentTimeMillis();
         }
     }
@@ -409,7 +413,7 @@ final class QsoMovil {
                 if (txActivo && sel == 5 && primero) {
                     long antes = ultimaAccion;
                     elegir(inicio, msg, x.snr(), x.frecuencia(), m);
-                    anotar(de, inicio, msg, "RX");   // 0.38: registro de la sesión
+                    anotar(de, inicio, msg, "RX", x.snr(), x.frecuencia(), m);   // 0.38: registro de la sesión
                     ultimaAccion = antes;   // no cuenta como si lo hubiera hecho el operador
                     qsoInicio = inicio;
                     estado = "Contesto a " + de;
@@ -419,7 +423,7 @@ final class QsoMovil {
                 continue;
             }
             if (!de.equals(dx)) continue;
-            anotar(de, inicio, msg, "RX");   // 0.38: registro de la sesión (solo lo que me manda a mí)
+            anotar(de, inicio, msg, "RX", x.snr(), x.frecuencia(), m);   // 0.38: registro de la sesión (solo lo que me manda a mí)
             alCambiar.run();
             if (qsoInicio == 0) qsoInicio = inicio;
             if (!auto) continue;
@@ -428,6 +432,10 @@ final class QsoMovil {
             if (paso >= 0) {
                 sel = paso;
                 if (!txActivo) estado = de + " te ha contestado: pulsa ACTIVAR TX para enviarle Tx" + (paso + 1);
+            } else if (txActivo && !qsoGuardado) {
+                // 0.39 (Javier): me manda 73: le contesto con mi 73 y el contacto se termina al enviarlo
+                sel = 4;
+                estado = de + " ha enviado 73: envío mi 73 para terminar.";
             } else {
                 if (!qsoGuardado) guardarContacto(m);
                 if (txActivo) parar("Contacto con " + de + " terminado y guardado en Mi LOG.");
@@ -446,7 +454,7 @@ final class QsoMovil {
         }
         {   // 0.38: registro de la sesión, en el grupo de la estación a la que va (o en «CQ»)
             String[] w = p.texto().trim().split(" ");
-            anotar(w.length > 0 && (w[0].equals("CQ") || w[0].equals("QRZ")) ? "CQ" : w.length > 0 ? limpio(w[0]) : "", inicio, p.texto(), "TX");
+            anotar(w.length > 0 && (w[0].equals("CQ") || w[0].equals("QRZ")) ? "CQ" : w.length > 0 ? limpio(w[0]) : "", inicio, p.texto(), "TX", -99, txHz, p.modo());
         }
         if (!completo) { estado = "Transmisión cortada."; return; }
         String t = p.texto();
@@ -456,7 +464,12 @@ final class QsoMovil {
         } else cqSeguidos = 0;
         if (!dx.isEmpty() && limpio(t).startsWith(dx + " " + miIndicativo + " ")) {
             if (qsoInicio == 0) qsoInicio = inicio;
-            if (t.endsWith(" RR73") || t.endsWith(" RRR") || t.endsWith(" 73")) {
+            // 0.39 (Javier): el contacto se termina cuando YO envío el 73. Después de mi RR73 (o RRR) toca mi 73.
+            if ((t.endsWith(" RR73") || t.endsWith(" RRR")) && txActivo && auto) {
+                sel = 4;
+                estado = "Enviado " + (t.endsWith(" RRR") ? "RRR" : "RR73") + ": ahora envío 73 para terminar el contacto.";
+                actualizarPlan();
+            } else if (t.endsWith(" 73") || ((t.endsWith(" RR73") || t.endsWith(" RRR")) && !txActivo)) {
                 if (!qsoGuardado) guardarContacto(p.modo());
                 if (!t.endsWith(" RRR") && txActivo) {
                     txActivo = false;
