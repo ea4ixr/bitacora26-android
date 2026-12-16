@@ -60,6 +60,42 @@ final class QsoMovil {
     /** Lo que se ha transmitido (para enseñarlo en la lista): {inicio, texto}. */
     static final java.util.List<Object[]> enviados = new java.util.ArrayList<>();
 
+    /**
+     * 0.38 (Javier): registro de la sesión, agrupado por estación. Solo lo que yo transmito (TX) y lo que esa estación
+     * me manda a mí (RX). No se borra hasta cerrar la app. Clave "CQ" = mis llamadas CQ.
+     * Cada grupo: {lineas (List de {inicio, texto, "TX"/"RX"}), última actividad (long[1]), guardado (boolean[1])}.
+     */
+    static final java.util.LinkedHashMap<String, Object[]> registro = new java.util.LinkedHashMap<>();
+
+    @SuppressWarnings("unchecked")
+    static void anotar(String quien, long inicio, String texto, String tipo) {
+        if (quien == null || quien.isEmpty()) return;
+        synchronized (registro) {
+            Object[] g = registro.get(quien);
+            if (g == null) { g = new Object[]{new java.util.ArrayList<Object[]>(), new long[1], new boolean[1]}; registro.put(quien, g); }
+            java.util.List<Object[]> l = (java.util.List<Object[]>) g[0];
+            for (Object[] e : l) if (((Long) e[0]) == inicio && texto.equals(e[1])) return;   // ya está
+            l.add(new Object[]{inicio, texto, tipo});
+            ((long[]) g[1])[0] = System.currentTimeMillis();
+        }
+    }
+
+    /** ¿Ya le he transmitido algo a esta estación en esta sesión? */
+    @SuppressWarnings("unchecked")
+    static boolean leHeTransmitido(String quien) {
+        synchronized (registro) {
+            Object[] g = registro.get(quien);
+            if (g == null) return false;
+            for (Object[] e : (java.util.List<Object[]>) g[0]) if ("TX".equals(e[2])) return true;
+            return false;
+        }
+    }
+
+    /** ¿El contacto con esta estación ya está terminado y guardado en Mi LOG (en esta sesión)? */
+    static boolean guardadoEnSesion(String quien) {
+        synchronized (registro) { Object[] g = registro.get(quien); return g != null && ((boolean[]) g[2])[0]; }
+    }
+
     private static final Ft8Mensaje codificador = new Ft8Mensaje();
     private static EmisorDigitales emisor;
     private static String cacheTexto;
@@ -373,6 +409,7 @@ final class QsoMovil {
                 if (txActivo && sel == 5 && primero) {
                     long antes = ultimaAccion;
                     elegir(inicio, msg, x.snr(), x.frecuencia(), m);
+                    anotar(de, inicio, msg, "RX");   // 0.38: registro de la sesión
                     ultimaAccion = antes;   // no cuenta como si lo hubiera hecho el operador
                     qsoInicio = inicio;
                     estado = "Contesto a " + de;
@@ -382,6 +419,8 @@ final class QsoMovil {
                 continue;
             }
             if (!de.equals(dx)) continue;
+            anotar(de, inicio, msg, "RX");   // 0.38: registro de la sesión (solo lo que me manda a mí)
+            alCambiar.run();
             if (qsoInicio == 0) qsoInicio = inicio;
             if (!auto) continue;
             int paso = pasoSiguiente(msg);
@@ -405,6 +444,10 @@ final class QsoMovil {
             enviados.add(0, new Object[]{inicio, p.texto(), p.modo(), "TX"});
             while (enviados.size() > 40) enviados.remove(enviados.size() - 1);
         }
+        {   // 0.38: registro de la sesión, en el grupo de la estación a la que va (o en «CQ»)
+            String[] w = p.texto().trim().split(" ");
+            anotar(w.length > 0 && (w[0].equals("CQ") || w[0].equals("QRZ")) ? "CQ" : w.length > 0 ? limpio(w[0]) : "", inicio, p.texto(), "TX");
+        }
         if (!completo) { estado = "Transmisión cortada."; return; }
         String t = p.texto();
         if (t.startsWith("CQ ")) {
@@ -427,6 +470,11 @@ final class QsoMovil {
     private static void guardarContacto(GeneradorFtx.Modo m) {
         if (dx.isEmpty()) return;
         qsoGuardado = true;
+        synchronized (registro) {   // 0.38: en el registro de la sesión, «Terminado · en Mi LOG»
+            Object[] gr = registro.get(dx);
+            if (gr == null) { gr = new Object[]{new java.util.ArrayList<Object[]>(), new long[]{System.currentTimeMillis()}, new boolean[1]}; registro.put(dx, gr); }
+            ((boolean[]) gr[2])[0] = true;
+        }
         Guardador g = guardador;
         long dial = CatMovil.frecuencia();
         long cuando = qsoInicio > 0 ? qsoInicio : System.currentTimeMillis();

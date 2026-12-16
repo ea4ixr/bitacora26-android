@@ -29,6 +29,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.LinearLayout;
@@ -456,6 +457,7 @@ public class MainActivity extends Activity {
         catFrec = null; catModo = null; catEstado = null; catVfo = null; catTx = null; catPtt = null;
         digVolTxt = null; digTx = null;
         digCascada = null; digLista = null; digReloj = null; digNivel = null; digNivelTxt = null; digPeriodo = null; digEstadoTxt = null;
+        digTurnoTxt = null; digHoraChip = null; digTxAjustes = null;
         ui.removeCallbacks(refrescoDig);
         if (!("AIRE".equals(p) && "DIGITALES".equals(prefs.getString("aireVista", ""))))
             getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // sigue escuchando, pero la pantalla ya se puede apagar
@@ -497,7 +499,7 @@ public class MainActivity extends Activity {
 
     private void pintarBarra() {
         barra.removeAllViews();
-        String[][] items = {{"CONTACTO", "+", "Contacto"}, {"LOG", "L", "Mi LOG"}, {"AIRE", "((", "Digitales"}, {"RADIOCLUB", "RC", "Radioclub"}, {"MAS", "···", "Más"}};
+        String[][] items = {{"CONTACTO", "+", "Contacto"}, {"LOG", "L", "Mi LOG"}, {"AIRE", "D", "Digitales"}, {"RADIOCLUB", "RC", "Radioclub"}, {"MAS", "···", "Más"}};
         String actual = pestanaDe(pantalla);
         for (String[] it : items) {
             boolean si = it[0].equals(actual);
@@ -2056,6 +2058,12 @@ public class MainActivity extends Activity {
     private LinearLayout digLista;
     private TextView digReloj, digNivelTxt, digEstadoTxt;
     private ProgressBar digNivel, digPeriodo;
+    // 0.38: pantalla nueva de FT8/FT4 (como el interactivo)
+    private TextView digTurnoTxt, digHoraChip;
+    private LinearLayout digTxAjustes;
+    static final int ROJO_CLARO = Color.rgb(255, 138, 128), LISTA = Color.rgb(14, 24, 40);
+    /** «Me llaman»: una línea por estación que me ha llamado en esta sesión {indicativo, inicio, snr, mensaje} (no se borra hasta cerrar la app). */
+    private static final java.util.LinkedHashMap<String, Object[]> digLlaman = new java.util.LinkedHashMap<>();
 
     private digitales.GeneradorFtx.Modo modoDig() {
         return "FT4".equals(prefs.getString("digModo", "FT8")) ? digitales.GeneradorFtx.Modo.FT4 : digitales.GeneradorFtx.Modo.FT8;
@@ -2085,8 +2093,13 @@ public class MainActivity extends Activity {
     private void pantallaDigitales() {
         medirHoraDig(false);
         digitales.GeneradorFtx.Modo modo = modoDig();
+        boolean permiso = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        // 0.38 (Javier): solo la tarjeta de sonido USB (el micrófono del móvil, fuera)
+        FuenteAndroid.Entrada usb = null;
+        if (permiso) for (FuenteAndroid.Entrada e : FuenteAndroid.entradas(this)) if (e.usb) { usb = e; break; }
+        FuenteAndroid.Entrada tarjetaUsb = usb;
 
-        // Modo FT8 / FT4
+        // FT8 / FT4 y ESCUCHAR
         LinearLayout fm = new LinearLayout(this);
         fm.setOrientation(LinearLayout.HORIZONTAL);
         for (String m : new String[]{"FT8", "FT4"}) {
@@ -2108,172 +2121,214 @@ public class MainActivity extends Activity {
                 ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
                 mostrar("AIRE");
             });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
             p.rightMargin = dp(6);
             fm.addView(b, p);
         }
-        contenido.addView(fm);
-
-        // Reloj (FT8 necesita la hora exacta: se mira en internet y se corrige sola dentro de la app)
-        digReloj = texto(digRelojTexto, 13, GRIS, false);
-        digReloj.setPadding(0, dp(8), 0, 0);
-        digReloj.setOnClickListener(v -> medirHoraDig(true));
-        contenido.addView(digReloj);
-
-        // Sonido
-        boolean permiso = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
-        LinearLayout ts = tarjeta();
-        ts.addView(texto("SONIDO DE LA EMISORA", 12, GRIS, true));
-        if (!permiso) {
-            ts.addView(texto("Android tiene que dejar que Bitácora 26 escuche el sonido (de la tarjeta de sonido de la emisora).", 13, TEXTO, false));
-            Button dar = boton("Dar permiso al sonido", NARANJA, OSCURO);
-            dar.setOnClickListener(v -> requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 77));
-            ts.addView(dar, separado(8));
-            contenido.addView(ts, separado(10));
-            return;
-        }
-        List<FuenteAndroid.Entrada> ents = FuenteAndroid.entradas(this);
-        int elegida = prefs.getInt("digEntrada", 0);
-        FuenteAndroid.Entrada actual = null;
-        for (FuenteAndroid.Entrada e : ents) if (e.id == elegida) actual = e;
-        if (actual == null && !ents.isEmpty()) actual = ents.get(0);   // la USB primero
-        FuenteAndroid.Entrada ent = actual;
-        Button cual = boton(ent == null ? "No hay ninguna entrada de sonido" : ent.nombre, TARJETA, ent != null && ent.usb ? VERDE : TEXTO);
-        cual.setTextSize(14);
-        cual.setBackground(fondo(TARJETA, BORDE, 10));
-        cual.setOnClickListener(v -> {
-            if (ents.isEmpty()) return;
-            String[] n = new String[ents.size()];
-            for (int i = 0; i < n.length; i++) n[i] = ents.get(i).nombre;
-            new AlertDialog.Builder(this).setTitle("¿Por dónde llega el sonido?").setItems(n, (d, i) -> {
-                prefs.edit().putInt("digEntrada", ents.get(i).id).apply();
-                if (digEscuchando()) pararDig();
-                mostrar("AIRE");
-            }).show();
-        });
-        ts.addView(cual, separado(6));
-        if (ent != null && !ent.usb) ts.addView(texto("No veo la tarjeta de sonido USB. Enchúfala (con el divisor si también llevas el cable del CAT) y vuelve a entrar.", 12, NARANJA, false), separado(4));
-        LinearLayout fn = new LinearLayout(this);
-        fn.setOrientation(LinearLayout.HORIZONTAL);
-        fn.setGravity(Gravity.CENTER_VERTICAL);
-        digNivel = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        digNivel.setMax(90);
-        fn.addView(digNivel, new LinearLayout.LayoutParams(0, dp(18), 1));
-        digNivelTxt = texto("", 12, GRIS, true);
-        digNivelTxt.setPadding(dp(8), 0, 0, 0);
-        fn.addView(digNivelTxt, new LinearLayout.LayoutParams(dp(90), -2));
-        ts.addView(fn, separado(8));
-        // Volumen del sonido de la emisora, por CAT (FT-891: menú 08-11 DATA OUT LEVEL). Lo arregla antes de que se corte.
-        digVolAuto = prefs.getBoolean("digVolAuto", false);
-        if (CatMovil.volumenPorCat()) {
-            LinearLayout fvol = new LinearLayout(this);
-            fvol.setOrientation(LinearLayout.HORIZONTAL);
-            fvol.setGravity(Gravity.CENTER_VERTICAL);
-            Button bajar = ficha("−", false), subir = ficha("+", false), auto = ficha(digVolAuto ? "AUTO ●" : "AUTO", digVolAuto);
-            TextView valor = texto("Volumen …", 14, TEXTO, true);
-            valor.setGravity(Gravity.CENTER);
-            bajar.setOnClickListener(v -> cambiarVolumenDig(-1, valor));
-            subir.setOnClickListener(v -> cambiarVolumenDig(1, valor));
-            digVolTxt = valor;
-            valor.setOnClickListener(v -> escribirVolumenDig(valor));   // tocar el número: escribirlo (de 5 a 50 de golpe)
-            auto.setOnClickListener(v -> { prefs.edit().putBoolean("digVolAuto", !digVolAuto).apply(); mostrar("AIRE"); });
-            fvol.addView(bajar, new LinearLayout.LayoutParams(dp(52), dp(44)));
-            fvol.addView(valor, new LinearLayout.LayoutParams(0, -2, 1));
-            fvol.addView(subir, new LinearLayout.LayoutParams(dp(52), dp(44)));
-            LinearLayout.LayoutParams pa = new LinearLayout.LayoutParams(dp(92), dp(44));
-            pa.leftMargin = dp(8);
-            fvol.addView(auto, pa);
-            ts.addView(fvol, separado(8));
-            ts.addView(texto(digVolAuto ? "AUTO: cada segundo y medio la app sube o baja el volumen de la emisora (menú 08-11 DATA OUT LEVEL) para dejarlo en BIEN."
-                    : "Volumen de la emisora (menú 08-11 DATA OUT LEVEL): − y + de 1 en 1; toca el número para escribirlo. Con AUTO lo hace sola.", 11, GRIS, false));
-            hiloCat.execute(() -> {
-                try { int v = CatMovil.leerVolumenDatos(); ui.post(() -> valor.setText(v < 0 ? "Volumen ?" : "Volumen " + v)); } catch (InterruptedException ignored) { }
-            });
-        }
-        Button esc = boton(digEscuchando() ? "PARAR" : "ESCUCHAR", digEscuchando() ? TARJETA : VERDE, digEscuchando() ? TEXTO : OSCURO);
-        if (digEscuchando()) esc.setBackground(fondo(TARJETA, BORDE, 14));
+        boolean oyendo = digEscuchando();
+        Button esc = boton(oyendo ? "PARAR" : "ESCUCHAR", oyendo ? TARJETA : VERDE, oyendo ? TEXTO : OSCURO);
+        if (oyendo) esc.setBackground(fondo(TARJETA, BORDE, 12));
         esc.setOnClickListener(v -> {
-            if (digEscuchando()) pararDig(); else if (ent != null) escucharDig(ent.id);
+            if (!permiso) { requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 77); return; }
+            if (digEscuchando()) pararDig();
+            else if (tarjetaUsb != null) escucharDig(tarjetaUsb.id);
+            else { Toast.makeText(this, "No veo la tarjeta de sonido USB.", Toast.LENGTH_LONG).show(); return; }
             mostrar("AIRE");
         });
-        ts.addView(esc, separado(8));
-        // Oír por el móvil (nunca por la tarjeta USB: eso iría a la emisora)
-        boolean oir = prefs.getBoolean("digOir", false);
-        Button bOir = ficha(oir ? "Oír por el móvil ●" : "Oír por el móvil", oir);
-        bOir.setTextSize(13);
-        bOir.setOnClickListener(v -> {
-            boolean nuevo = !prefs.getBoolean("digOir", false);
-            prefs.edit().putBoolean("digOir", nuevo).apply();
-            if (!nuevo) AltavozMovil.apagar();
-            else if (digEscuchando()) try { AltavozMovil.encender(this); } catch (Exception x) { Toast.makeText(this, "No se puede: " + x.getMessage(), Toast.LENGTH_LONG).show(); }
-            mostrar("AIRE");
-        });
-        ts.addView(bOir, separado(6));
-        if (oir) ts.addView(texto("Suena por el altavoz del móvil (o sus auriculares). El volumen, con los botones de volumen del móvil.", 11, GRIS, false));
-        digEstadoTxt = texto(digEstado, 12, NARANJA, false);
-        ts.addView(digEstadoTxt);
-        contenido.addView(ts, separado(10));
+        fm.addView(esc, new LinearLayout.LayoutParams(0, dp(46), 1.3f));
+        contenido.addView(fm);
+        if (!permiso) contenido.addView(texto("Toca ESCUCHAR y deja que Bitácora 26 use el sonido de la tarjeta USB.", 12, NARANJA, false), separado(6));
+        else if (tarjetaUsb == null) contenido.addView(texto("No veo la tarjeta de sonido USB. Enchúfala (con el divisor si también llevas el cable del CAT) y vuelve a entrar.", 12, NARANJA, false), separado(6));
 
-        // Banda (con la emisora conectada: la pone en la frecuencia de FT8/FT4 y en USB)
-        contenido.addView(rotulo("BANDA"));
-        String[][] tabla = modo == digitales.GeneradorFtx.Modo.FT4 ? FREC_FT4 : FREC_FT8;
-        String[] bandas = new String[tabla.length];
-        for (int i = 0; i < tabla.length; i++) bandas[i] = tabla[i][0];
+        // Frecuencia, hora y sonido, en una línea
         long fAhora = CatMovil.abierta() ? CatMovil.frecuencia() : 0;
         String bAhora = fAhora > 0 ? Frecuencia.banda(fAhora / 1_000_000.0) : null;
-        contenido.addView(fichas(bandas, bAhora == null ? "" : bAhora, b -> {
-            if (!CatMovil.abierta()) { Toast.makeText(this, "Conecta la emisora (Emisora) o pon tú la frecuencia en la emisora.", Toast.LENGTH_LONG).show(); return; }
-            for (String[] t : tabla) if (t[0].equals(b)) {
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        TextView cf = chip(fAhora > 0 ? frecCat(fAhora) + (bAhora != null ? " · " + bAhora : "") : "Sin emisora", fAhora > 0 ? NARANJA : GRIS);
+        chips.addView(cf);
+        digHoraChip = chip(horaCorta(), horaCorta().equals("Hora OK") ? VERDE : NARANJA);
+        digHoraChip.setOnClickListener(v -> medirHoraDig(true));
+        chips.addView(digHoraChip, new LinearLayout.LayoutParams(-2, -2) {{ leftMargin = dp(6); }});
+        digNivelTxt = chip("Sonido —", GRIS);
+        chips.addView(digNivelTxt, new LinearLayout.LayoutParams(-2, -2) {{ leftMargin = dp(6); }});
+        contenido.addView(chips, separado(8));
+
+        // Bandas: una fila que se desliza con el dedo
+        String[][] tabla = modo == digitales.GeneradorFtx.Modo.FT4 ? FREC_FT4 : FREC_FT8;
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout fb = new LinearLayout(this);
+        fb.setOrientation(LinearLayout.HORIZONTAL);
+        Button[] marcada = {null};
+        for (String[] t : tabla) {
+            Button b = ficha(t[0], t[0].equals(bAhora));
+            b.setTextSize(13);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setPadding(dp(12), 0, dp(12), 0);
+            if (t[0].equals(bAhora)) marcada[0] = b;
+            b.setOnClickListener(v -> {
+                if (!CatMovil.abierta()) { Toast.makeText(this, "Conecta la emisora (Contacto → Emisora) o pon tú la frecuencia en la emisora.", Toast.LENGTH_LONG).show(); return; }
                 long hz = Long.parseLong(t[1]);
                 catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModoDatos(); return e; });
-            }
-            ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
-        }));
-        contenido.addView(texto(fAhora > 0 ? "Emisora en " + frecCat(fAhora) + " " + CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA")
-                : "Sin la emisora conectada, la frecuencia la pones tú en la emisora.", 12, GRIS, false), separado(4));
+                ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
+            lp.rightMargin = dp(6);
+            fb.addView(b, lp);
+        }
+        hs.addView(fb);
+        contenido.addView(hs, separado(8));
+        if (marcada[0] != null) hs.post(() -> hs.scrollTo(Math.max(0, marcada[0].getLeft() - dp(60)), 0));
 
-        // Cascada y periodo
+        // Cascada y turno
         digCascada = new CascadaVista(this);
-        contenido.addView(digCascada, new LinearLayout.LayoutParams(-1, dp(110)) {{ topMargin = dp(10); }});
+        contenido.addView(digCascada, new LinearLayout.LayoutParams(-1, dp(96)) {{ topMargin = dp(10); }});
+        LinearLayout fper = new LinearLayout(this);
+        fper.setOrientation(LinearLayout.HORIZONTAL);
+        fper.setGravity(Gravity.CENTER_VERTICAL);
         digPeriodo = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         digPeriodo.setMax(1000);
-        contenido.addView(digPeriodo, new LinearLayout.LayoutParams(-1, dp(8)) {{ topMargin = dp(4); }});
-        // 0.37: TRANSMITIR
+        fper.addView(digPeriodo, new LinearLayout.LayoutParams(0, dp(8), 1));
+        digTurnoTxt = texto("", 12, VERDE, true);
+        digTurnoTxt.setGravity(Gravity.END);
+        fper.addView(digTurnoTxt, new LinearLayout.LayoutParams(dp(130), -2));
+        contenido.addView(fper, separado(6));
+
+        // Filtros y lista
         prepararTx();
         QsoMovil.auto = prefs.getBoolean("digAuto", true);
         QsoMovil.primero = prefs.getBoolean("digPrimero", true);
         if (QsoMovil.nivel != prefs.getInt("digNivelTx", 60)) QsoMovil.ponerNivel(prefs.getInt("digNivelTx", 60));
-        digTx = tarjeta();
-        contenido.addView(digTx, separado(10));
-        pintarTx();
-
-        // Filtros y lista
         String filtro = prefs.getString("digFiltro", "TODOS");
         LinearLayout ff = new LinearLayout(this);
         ff.setOrientation(LinearLayout.HORIZONTAL);
-        for (String[] f : new String[][]{{"TODOS", "Todos"}, {"CQ", "Solo CQ"}, {"MIO", "Me llaman"}}) {
+        for (String[] f : new String[][]{{"TODOS", "Todos"}, {"CQ", "CQ"}, {"MIO", "Me llaman"}}) {
             Button b = ficha(f[1], f[0].equals(filtro));
             b.setTextSize(13);
-            b.setOnClickListener(v -> { prefs.edit().putString("digFiltro", f[0]).apply(); pintarDig(); mostrar("AIRE"); });
+            b.setOnClickListener(v -> { prefs.edit().putString("digFiltro", f[0]).apply(); mostrar("AIRE"); });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
-            p.rightMargin = dp(6);
+            if (!f[0].equals("MIO")) p.rightMargin = dp(6);
             ff.addView(b, p);
         }
         contenido.addView(ff, separado(10));
         digLista = new LinearLayout(this);
         digLista.setOrientation(LinearLayout.VERTICAL);
-        contenido.addView(digLista, separado(6));
+        digLista.setBackground(fondo(LISTA, BORDE, 12));
+        digLista.setPadding(dp(1), dp(1), dp(1), dp(1));
+        if ("MIO".equals(filtro)) {
+            // 0.38 (Javier): «Me llaman» con 10 líneas a la vista, que se deslizan
+            contenido.addView(dentroDeScroll(digLista, dp(10 * 38)), separado(6));
+            contenido.addView(texto("Rojo: te llama y aún no le has contestado · Ámbar: a medias · Al guardarse en Mi LOG, desaparece.", 11, GRIS, false), separado(4));
+        } else contenido.addView(digLista, separado(6));
         pintarDig();
-        Button revisar = ficha("Enviar el sonido del último periodo (para revisarlo)", false);
-        revisar.setTextSize(13);
-        revisar.setOnClickListener(v -> enviarAudioDig());
-        contenido.addView(revisar, separado(12));
-        TextView nota = texto("Toca una línea de la lista para elegir esa estación y llamarle (en TRANSMITIR).", 12, GRIS, false);
-        nota.setPadding(0, dp(12), 0, 0);
-        contenido.addView(nota);
+
+        // Contacto, botones y registro de la sesión
+        digTx = new LinearLayout(this);
+        digTx.setOrientation(LinearLayout.VERTICAL);
+        contenido.addView(digTx, separado(10));
+
+        // Ajustes (plegados)
+        boolean abierto = prefs.getBoolean("digAjustes", false);
+        Button aj = boton("Ajustes   " + (abierto ? "▲" : "▼"), TARJETA, TEXTO);
+        aj.setTextSize(14);
+        aj.setBackground(fondo(TARJETA, BORDE, 12));
+        aj.setOnClickListener(v -> { prefs.edit().putBoolean("digAjustes", !prefs.getBoolean("digAjustes", false)).apply(); mostrar("AIRE"); });
+        contenido.addView(aj, new LinearLayout.LayoutParams(-1, dp(46)) {{ topMargin = dp(12); }});
+        if (abierto) {
+            LinearLayout ts = tarjeta();
+            ts.addView(texto("SONIDO · TARJETA USB", 12, GRIS, true));
+            ts.addView(texto(tarjetaUsb != null ? tarjetaUsb.nombre : "Sin tarjeta USB", 13, tarjetaUsb != null ? VERDE : NARANJA, false), separado(4));
+            digNivel = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            digNivel.setMax(90);
+            ts.addView(digNivel, new LinearLayout.LayoutParams(-1, dp(18)) {{ topMargin = dp(6); }});
+            // Volumen del sonido de la emisora, por CAT (FT-891: menú 08-11 DATA OUT LEVEL). Lo arregla antes de que se corte.
+            digVolAuto = prefs.getBoolean("digVolAuto", false);
+            if (CatMovil.volumenPorCat()) {
+                LinearLayout fvol = new LinearLayout(this);
+                fvol.setOrientation(LinearLayout.HORIZONTAL);
+                fvol.setGravity(Gravity.CENTER_VERTICAL);
+                Button bajar = ficha("−", false), subir = ficha("+", false), auto = ficha(digVolAuto ? "AUTO ●" : "AUTO", digVolAuto);
+                TextView valor = texto("Volumen …", 14, TEXTO, true);
+                valor.setGravity(Gravity.CENTER);
+                bajar.setOnClickListener(v -> cambiarVolumenDig(-1, valor));
+                subir.setOnClickListener(v -> cambiarVolumenDig(1, valor));
+                digVolTxt = valor;
+                valor.setOnClickListener(v -> escribirVolumenDig(valor));   // tocar el número: escribirlo (de 5 a 50 de golpe)
+                auto.setOnClickListener(v -> { prefs.edit().putBoolean("digVolAuto", !digVolAuto).apply(); mostrar("AIRE"); });
+                fvol.addView(bajar, new LinearLayout.LayoutParams(dp(52), dp(44)));
+                fvol.addView(valor, new LinearLayout.LayoutParams(0, -2, 1));
+                fvol.addView(subir, new LinearLayout.LayoutParams(dp(52), dp(44)));
+                LinearLayout.LayoutParams pa = new LinearLayout.LayoutParams(dp(92), dp(44));
+                pa.leftMargin = dp(8);
+                fvol.addView(auto, pa);
+                ts.addView(fvol, separado(8));
+                ts.addView(texto(digVolAuto ? "AUTO: la app sube o baja sola el volumen de la emisora (menú 08-11 DATA OUT LEVEL) para dejarlo en BIEN."
+                        : "Volumen de la emisora (menú 08-11 DATA OUT LEVEL): − y + de 1 en 1; toca el número para escribirlo. Con AUTO lo hace sola.", 11, GRIS, false));
+                hiloCat.execute(() -> {
+                    try { int v = CatMovil.leerVolumenDatos(); ui.post(() -> valor.setText(v < 0 ? "Volumen ?" : "Volumen " + v)); } catch (InterruptedException ignored) { }
+                });
+            }
+            // Oír por el móvil (nunca por la tarjeta USB: eso iría a la emisora)
+            boolean oir = prefs.getBoolean("digOir", false);
+            Button bOir = ficha(oir ? "Oír por el móvil ●" : "Oír por el móvil", oir);
+            bOir.setTextSize(13);
+            bOir.setOnClickListener(v -> {
+                boolean nuevo = !prefs.getBoolean("digOir", false);
+                prefs.edit().putBoolean("digOir", nuevo).apply();
+                if (!nuevo) AltavozMovil.apagar();
+                else if (digEscuchando()) try { AltavozMovil.encender(this); } catch (Exception x) { Toast.makeText(this, "No se puede: " + x.getMessage(), Toast.LENGTH_LONG).show(); }
+                mostrar("AIRE");
+            });
+            ts.addView(bOir, separado(8));
+            if (oir) ts.addView(texto("Suena por el altavoz del móvil (o sus auriculares). El volumen, con los botones de volumen del móvil.", 11, GRIS, false));
+            digEstadoTxt = texto(digEstado, 12, NARANJA, false);
+            ts.addView(digEstadoTxt, separado(6));
+            digReloj = texto(digRelojTexto, 12, GRIS, false);
+            digReloj.setOnClickListener(v -> medirHoraDig(true));
+            ts.addView(digReloj, separado(6));
+
+            ts.addView(texto("TRANSMITIR", 12, GRIS, true), separado(14));
+            digTxAjustes = new LinearLayout(this);
+            digTxAjustes.setOrientation(LinearLayout.VERTICAL);
+            ts.addView(digTxAjustes);
+
+            Button revisar = ficha("Enviar el sonido del último periodo", false);
+            revisar.setTextSize(13);
+            revisar.setOnClickListener(v -> enviarAudioDig());
+            ts.addView(revisar, separado(12));
+            contenido.addView(ts, separado(8));
+        }
+        pintarTx();
 
         ui.removeCallbacks(refrescoDig);
         ui.post(refrescoDig);
+    }
+
+    /** Un recuadro pequeño con texto (frecuencia, hora, sonido). */
+    private TextView chip(String t, int color) {
+        TextView c = texto(t, 12, color, true);
+        c.setPadding(dp(8), dp(5), dp(8), dp(5));
+        c.setBackground(fondo(TARJETA, BORDE, 8));
+        c.setSingleLine(true);
+        return c;
+    }
+
+    private static String horaCorta() {
+        return digRelojTexto.startsWith("Hora:") ? "Hora OK" : digRelojTexto.startsWith("Mirando") ? "Hora …" : "Hora ?";
+    }
+
+    /** Una lista con altura fija que se desliza con el dedo dentro de la pantalla (que también se desliza). */
+    private ScrollView dentroDeScroll(View dentro, int alto) {
+        ScrollView sv = new ScrollView(this);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(-1, alto));
+        sv.setOnTouchListener((v, e) -> {
+            v.getParent().requestDisallowInterceptTouchEvent(e.getAction() != android.view.MotionEvent.ACTION_UP && e.getAction() != android.view.MotionEvent.ACTION_CANCEL);
+            return false;
+        });
+        sv.addView(dentro);
+        return sv;
     }
 
     /** La hora exacta de internet (como el reloj de DIGITALES del PC): el desfase se usa dentro de la app. */
@@ -2292,7 +2347,10 @@ public class MainActivity extends Activity {
                 digDesfase = 0;
                 digRelojTexto = "No he podido mirar la hora exacta (sin internet). Se usa la del móvil. Toca para volver a intentarlo.";
             }
-            ui.post(() -> { if (digReloj != null) digReloj.setText(digRelojTexto); });
+            ui.post(() -> {
+                if (digReloj != null) digReloj.setText(digRelojTexto);
+                if (digHoraChip != null) { digHoraChip.setText(horaCorta()); digHoraChip.setTextColor(horaCorta().equals("Hora OK") ? VERDE : NARANJA); }
+            });
         });
     }
 
@@ -2305,6 +2363,14 @@ public class MainActivity extends Activity {
             for (digitales.DescodificadorFt8.Resultado x : r) nuevas.add(new LineaDig(inicio, x.snr(), x.dt(), x.frecuencia(), x.mensaje(), m));
             double[] marcas = new double[r.size()];
             for (int i = 0; i < marcas.length; i++) marcas[i] = r.get(i).frecuencia();
+            String yo = QsoMovil.miIndicativo;   // 0.38: «Me llaman» (una línea por estación, toda la sesión)
+            if (yo.length() >= 3) for (digitales.DescodificadorFt8.Resultado x : r) {
+                String[] w = x.mensaje().trim().split("\s+");
+                if (w.length < 2 || !w[0].replace("<", "").replace(">", "").equals(yo)) continue;
+                String de = QsoMovil.emisorDe(x.mensaje().trim());
+                if (de.isEmpty() || QsoMovil.guardadoEnSesion(de)) continue;
+                synchronized (digLlaman) { digLlaman.remove(de); digLlaman.put(de, new Object[]{de, inicio, x.snr(), x.frecuencia(), x.mensaje().trim(), m}); }
+            }
             synchronized (digLineas) {
                 digLineas.addAll(0, nuevas);
                 if (digLineas.size() > 400) digLineas.subList(400, digLineas.size()).clear();
@@ -2487,13 +2553,23 @@ public class MainActivity extends Activity {
             long per = modoDig() == digitales.GeneradorFtx.Modo.FT8 ? 15000 : 7500;
             long ahora = System.currentTimeMillis() + digDesfase;
             if (digPeriodo != null) digPeriodo.setProgress((int) ((ahora % per) * 1000 / per));
-            if (digNivel != null) {
+            {
                 int n = (int) Math.max(0, Math.min(90, digNivelDb));
-                digNivel.setProgress(digEscuchando() ? n : 0);
+                if (digNivel != null) digNivel.setProgress(digEscuchando() ? n : 0);
                 // BIEN: ni bajo ni tan alto que se corte (nivel parecido al «Audio» de DIGITALES del PC)
                 String t = !digEscuchando() ? "" : digCortado ? "CORTADO" : n < 50 ? "BAJO" : n > 76 ? "ALTO" : "BIEN";
-                digNivelTxt.setText(t);
-                digNivelTxt.setTextColor("BIEN".equals(t) ? VERDE : digCortado ? ROJO : NARANJA);
+                if (digNivelTxt != null) {
+                    digNivelTxt.setText(t.isEmpty() ? "Sonido —" : "Sonido " + t);
+                    digNivelTxt.setTextColor(t.isEmpty() ? GRIS : "BIEN".equals(t) ? VERDE : digCortado ? ROJO : NARANJA);
+                }
+            }
+            if (digTurnoTxt != null) {   // 0.38: «Escuchando · 9 s» / «Transmitiendo»
+                boolean txAhora = QsoMovil.emisor().transmitiendo();
+                long falta = (per - (ahora % per) + 999) / 1000;
+                digTurnoTxt.setText(!digEscuchando() && !txAhora ? "Parado" : (txAhora ? "Transmitiendo" : "Escuchando") + " · " + falta + " s");
+                int col = txAhora ? ROJO : VERDE;
+                digTurnoTxt.setTextColor(digEscuchando() || txAhora ? col : GRIS);
+                if (digPeriodo != null) digPeriodo.setProgressTintList(android.content.res.ColorStateList.valueOf(col));
             }
             if (digEstadoTxt != null) digEstadoTxt.setText(digEstado);
             if (digTx != null && QsoMovil.emisor().transmitiendo() != txPintado) { txPintado = !txPintado; pintarTx(); }
@@ -2502,46 +2578,91 @@ public class MainActivity extends Activity {
         }
     };
 
-    /** La lista de lo descodificado: lo más nuevo arriba, cada periodo con su hora. */
+    /**
+     * La lista de lo descodificado (0.38, como el interactivo): una línea por mensaje, lo más nuevo arriba.
+     * CQ en verde, los que me llaman en rojo, la estación elegida en ámbar. «Me llaman»: una línea por estación.
+     */
     private void pintarDig() {
         if (digLista == null) return;
         digLista.removeAllViews();
         String filtro = prefs.getString("digFiltro", "TODOS");
         String yo = operador().toUpperCase(Locale.ROOT);
-        SimpleDateFormat hms = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
-        hms.setTimeZone(TimeZone.getTimeZone("UTC"));
-        long ultimoPeriodo = -1;
-        int vistas = 0;
+        SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.ROOT);
+        hm.setTimeZone(TimeZone.getTimeZone("UTC"));
+        String dxSel = QsoMovil.dx;
+        if ("MIO".equals(filtro)) {
+            List<Object[]> mios = new ArrayList<>();
+            synchronized (digLlaman) {
+                digLlaman.values().removeIf(x -> QsoMovil.guardadoEnSesion((String) x[0]));   // terminado y en Mi LOG: fuera
+                mios.addAll(digLlaman.values());
+            }
+            java.util.Collections.reverse(mios);   // lo más nuevo arriba
+            for (Object[] x : mios) {
+                String call = (String) x[0];
+                boolean medias = call.equals(dxSel) || QsoMovil.leHeTransmitido(call);
+                long ini = (Long) x[1];
+                int snr = (Integer) x[2];
+                double hz = (Double) x[3];
+                String msg = (String) x[4];
+                digitales.GeneradorFtx.Modo md = (digitales.GeneradorFtx.Modo) x[5];
+                filaDig(hm.format(new Date(ini)), snr, msg, medias ? NARANJA : ROJO_CLARO, call.equals(dxSel), ini, hz, md);
+            }
+            if (mios.isEmpty()) vacioDig(digEscuchando() ? "Todavía no te ha llamado nadie." : "Pulsa ESCUCHAR.");
+            return;
+        }
         List<LineaDig> copia;
         synchronized (digLineas) { copia = new ArrayList<>(digLineas); }
+        int vistas = 0;
         for (LineaDig l : copia) {
             String[] w = l.msg.trim().split("\\s+");
             boolean cq = w.length > 0 && w[0].equals("CQ");
-            boolean mio = !yo.isEmpty() && w.length > 0 && w[0].equals(yo);
+            boolean mio = !yo.isEmpty() && w.length > 0 && w[0].replace("<", "").replace(">", "").equals(yo);
             if ("CQ".equals(filtro) && !cq) continue;
-            if ("MIO".equals(filtro) && !mio) continue;
             if (vistas++ >= 150) break;
-            if (l.inicio != ultimoPeriodo) {
-                ultimoPeriodo = l.inicio;
-                TextView h = texto("── " + hms.format(new Date(l.inicio)) + " UTC · " + l.modo.name() + " ──", 11, GRIS, true);
-                h.setPadding(0, dp(8), 0, dp(2));
-                digLista.addView(h);
-            }
-            TextView t = texto(String.format(Locale.ROOT, "%4d %5.1f %5d  %s", l.snr, l.dt, Math.round(l.hz), l.msg), 13,
-                    mio || cq ? OSCURO : TEXTO, mio);
-            t.setTypeface(Typeface.MONOSPACE, mio ? Typeface.BOLD : Typeface.NORMAL);
-            t.setPadding(dp(6), dp(4), dp(6), dp(4));
-            t.setOnClickListener(v -> {   // 0.37: elegir esa estación para llamarle
-                String r = QsoMovil.elegir(l.inicio, l.msg, l.snr, l.hz, l.modo);
-                Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
-                pintarTx();
-            });
-            if (mio) t.setBackground(fondo(Color.rgb(0xFF, 0x66, 0x66), 0, 6));        // mi indicativo (como WSJT-X)
-            else if (cq) t.setBackground(fondo(Color.rgb(0x66, 0xFF, 0x66), 0, 6));    // CQ
-            digLista.addView(t, separado(2));
+            boolean elegida = !dxSel.isEmpty() && dxSel.equals(QsoMovil.emisorDe(l.msg.trim()));
+            filaDig(hm.format(new Date(l.inicio)), l.snr, l.msg, mio ? ROJO_CLARO : cq ? VERDE : TEXTO, elegida, l.inicio, l.hz, l.modo);
         }
-        if (digLista.getChildCount() == 0)
-            digLista.addView(texto(digEscuchando() ? "Esperando el final del periodo…" : "Pulsa ESCUCHAR.", 13, GRIS, false));
+        if (digLista.getChildCount() == 0) vacioDig(digEscuchando() ? "Esperando el final del periodo…" : "Pulsa ESCUCHAR.");
+    }
+
+    private void vacioDig(String t) {
+        TextView v = texto(t, 13, GRIS, false);
+        v.setPadding(dp(12), dp(10), dp(12), dp(10));
+        digLista.addView(v);
+    }
+
+    /** Una línea de la lista: hora, dB y mensaje. Tocarla elige esa estación para llamarle. */
+    private void filaDig(String hora, int snr, String msg, int color, boolean elegida, long inicio, double hz, digitales.GeneradorFtx.Modo modo) {
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.HORIZONTAL);
+        f.setGravity(Gravity.CENTER_VERTICAL);
+        f.setPadding(dp(10), dp(8), dp(10), dp(8));
+        f.setMinimumHeight(dp(38));
+        int gris = elegida ? Color.rgb(0x4a, 0x3a, 0x10) : GRIS;
+        TextView h = texto(hora, 13, gris, false);
+        h.setTypeface(Typeface.MONOSPACE);
+        TextView d = texto(String.format(Locale.ROOT, "%+03d", snr), 13, gris, false);
+        d.setTypeface(Typeface.MONOSPACE);
+        TextView m = texto(msg, 13, elegida ? OSCURO : color, true);
+        m.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        m.setSingleLine(true);
+        m.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        f.addView(h, new LinearLayout.LayoutParams(dp(50), -2));
+        f.addView(d, new LinearLayout.LayoutParams(dp(40), -2));
+        f.addView(m, new LinearLayout.LayoutParams(0, -2, 1));
+        if (elegida) f.setBackgroundColor(NARANJA);
+        f.setOnClickListener(v -> {   // elegir esa estación para llamarle
+            String r = QsoMovil.elegir(inicio, msg, snr, hz, modo);
+            Toast.makeText(this, r, Toast.LENGTH_SHORT).show();
+            pintarTx();
+            pintarDig();
+        });
+        if (digLista.getChildCount() > 0) {
+            View raya = new View(this);
+            raya.setBackgroundColor(TARJETA);
+            digLista.addView(raya, new LinearLayout.LayoutParams(-1, 1));
+        }
+        digLista.addView(f, new LinearLayout.LayoutParams(-1, -2));
     }
 
     // ------------------------------------------------------------------ FT8/FT4: TRANSMITIR (0.37, como DIGITALES del PC)
@@ -2560,7 +2681,7 @@ public class MainActivity extends Activity {
         QsoMovil.modo = () -> digMotor != null ? digMotor.modo() : digitales.GeneradorFtx.Modo.FT8;
         digitales.EmisorDigitales.RELOJ = () -> System.currentTimeMillis() + digDesfase;   // la hora corregida con la de internet
         QsoMovil.guardador = MainActivity::guardarQsoFt8;
-        QsoMovil.alCambiar = () -> { MainActivity a = actual; if (a != null) a.ui.post(a::pintarTx); };
+        QsoMovil.alCambiar = () -> { MainActivity a = actual; if (a != null) a.ui.post(() -> { a.pintarTx(); if ("MIO".equals(a.prefs.getString("digFiltro", ""))) a.pintarDig(); }); };
         if (QsoMovil.txMsg[5].isEmpty()) QsoMovil.generarMensajes();
     }
 
@@ -2688,31 +2809,84 @@ public class MainActivity extends Activity {
         LinearLayout t = digTx;
         if (t == null) return;
         t.removeAllViews();
-        t.addView(texto("TRANSMITIR", 12, GRIS, true));
+        LinearLayout aj = digTxAjustes;
+        if (aj != null) aj.removeAllViews();
         if (!CatMovil.abierta()) {
-            t.addView(texto("Para transmitir, conecta la emisora en Contacto → Emisora.", 13, TEXTO, false));
+            LinearLayout c = tarjeta();
+            c.addView(texto("Para transmitir, conecta la emisora en Contacto → Emisora.", 13, TEXTO, false));
+            t.addView(c);
+            if (aj != null) aj.addView(texto("Con la emisora conectada.", 12, GRIS, false));
+            pintarRegistro(t);
             return;
         }
         boolean tx = QsoMovil.emisor().transmitiendo();
-        // Estación elegida
+        // CONTACTO CON y Tx1..Tx6
         String dx = QsoMovil.dx;
-        TextView quien = texto(dx.isEmpty() ? "Sin estación elegida: toca una línea de la lista para llamarle, o LLAMAR CQ."
-                : dx + (QsoMovil.dxGrid.isEmpty() ? "" : " · " + QsoMovil.dxGrid) + (QsoMovil.dxSnr > -99 ? String.format(Locale.ROOT, " · %+d dB", QsoMovil.dxSnr) : "")
-                + " · " + QsoMovil.dxHz + " Hz", dx.isEmpty() ? 13 : 16, dx.isEmpty() ? GRIS : NARANJA, !dx.isEmpty());
-        t.addView(quien, separado(4));
-        // Tx1..Tx6
+        LinearLayout c = tarjeta();
+        LinearLayout cab = new LinearLayout(this);
+        cab.setOrientation(LinearLayout.HORIZONTAL);
+        cab.addView(texto("CONTACTO CON", 12, GRIS, true), new LinearLayout.LayoutParams(0, -2, 1));
+        cab.addView(texto(dx.isEmpty() ? "—" : dx, 13, NARANJA, true));
+        c.addView(cab);
+        c.addView(texto(dx.isEmpty() ? "Toca una línea de la lista para llamarle, o LLAMAR CQ."
+                : (QsoMovil.dxGrid.isEmpty() ? "" : QsoMovil.dxGrid + " · ") + (QsoMovil.dxSnr > -99 ? String.format(Locale.ROOT, "%+d dB · ", QsoMovil.dxSnr) : "")
+                + QsoMovil.dxHz + " Hz", 12, GRIS, false), separado(2));
         for (int i = 0; i < 6; i++) {
             int n = i;
             String m = QsoMovil.txMsg[i];
-            Button b = ficha("Tx" + (i + 1) + "   " + (m.isEmpty() ? "—" : m), i == QsoMovil.sel);
-            b.setTextSize(13);
+            Button b = ficha("Tx" + (i + 1) + "  " + (m.isEmpty() ? "—" : m), i == QsoMovil.sel);
+            b.setTextSize(12);
             b.setTypeface(Typeface.MONOSPACE);
             b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             b.setAllCaps(false);
+            b.setPadding(dp(10), 0, dp(6), 0);
             b.setOnClickListener(v -> { QsoMovil.elegirMensaje(n); pintarTx(); });
-            t.addView(b, new LinearLayout.LayoutParams(-1, dp(40)) {{ topMargin = dp(3); }});
+            c.addView(b, new LinearLayout.LayoutParams(-1, dp(34)) {{ topMargin = dp(3); }});
         }
-        // Turno y frecuencia de TX
+        t.addView(c);
+        // AFINAR · LLAMAR CQ · ACTIVAR TX / PARAR
+        LinearLayout fb = new LinearLayout(this);
+        fb.setOrientation(LinearLayout.HORIZONTAL);
+        boolean afinando = QsoMovil.emisor().afinando();
+        Button af = boton(afinando ? "AFINANDO" : "AFINAR", TARJETA, afinando ? NARANJA : TEXTO);
+        af.setTextSize(14);
+        af.setBackground(fondo(TARJETA, afinando ? NARANJA : BORDE, 12));
+        af.setOnClickListener(v -> {
+            if (QsoMovil.emisor().afinando()) avisoTx(QsoMovil.afinar(false));
+            else conConfirmacion(() -> avisoTx(QsoMovil.afinar(true)));
+        });
+        Button cq = boton("LLAMAR CQ", LISTA, NARANJA);
+        cq.setTextSize(14);
+        cq.setBackground(fondo(LISTA, NARANJA, 12));
+        cq.setOnClickListener(v -> conConfirmacion(() -> avisoTx(QsoMovil.llamarCq())));
+        boolean enMarcha = QsoMovil.txActivo || tx || afinando;
+        Button act = boton(enMarcha ? "■ PARAR" : "ACTIVAR TX", enMarcha ? ROJO : VERDE, enMarcha ? Color.WHITE : OSCURO);
+        act.setTextSize(15);
+        act.setOnClickListener(v -> {
+            if (QsoMovil.txActivo || QsoMovil.emisor().transmitiendo() || QsoMovil.emisor().afinando()) { QsoMovil.parar("Parado."); pintarTx(); }
+            else conConfirmacion(() -> avisoTx(QsoMovil.activarTx(true)));
+        });
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(52), 1);
+        l1.rightMargin = dp(6);
+        fb.addView(af, l1);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(52), 1);
+        l2.rightMargin = dp(6);
+        fb.addView(cq, l2);
+        fb.addView(act, new LinearLayout.LayoutParams(0, dp(52), 1.3f));
+        t.addView(fb, separado(10));
+        // El volumen multimedia del móvil también baja el sonido que va por la tarjeta USB a la emisora
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        int vm = am.getStreamVolume(AudioManager.STREAM_MUSIC), vmax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (vm < vmax) {
+            TextView av = texto("Volumen multimedia del móvil al " + (vmax > 0 ? vm * 100 / vmax : 0) + " %: el sonido hacia la emisora sale más bajo"
+                    + (vm == 0 ? " (a 0 NO sale nada)" : "") + ". Súbelo al máximo con los botones de volumen.", 12, vm == 0 ? ROJO : NARANJA, vm == 0);
+            t.addView(av, separado(6));
+        }
+        if (!QsoMovil.estado.isEmpty()) t.addView(texto(QsoMovil.estado, 13, tx ? ROJO : NARANJA, tx), separado(6));
+        pintarRegistro(t);
+
+        if (aj == null) return;
+        // --- Ajustes de TRANSMITIR (dentro de «Ajustes») ---
         LinearLayout ft = new LinearLayout(this);
         ft.setOrientation(LinearLayout.HORIZONTAL);
         ft.setGravity(Gravity.CENTER_VERTICAL);
@@ -2728,8 +2902,7 @@ public class MainActivity extends Activity {
         hz.setGravity(Gravity.CENTER);
         hz.setOnClickListener(v -> escribirNumero("Frecuencia de TX (Hz)", QsoMovil.txHz, 100, 2950, n -> { QsoMovil.ponerTxHz(n); pintarTx(); }));
         ft.addView(hz, new LinearLayout.LayoutParams(0, -2, 1));
-        t.addView(ft, separado(8));
-        // Potencia (como en Emisora) y nivel del sonido hacia la emisora
+        aj.addView(ft, separado(6));
         int[] rango = CatMovil.potenciaRango(CatMovil.modelo);
         if (rango != null) {
             java.util.function.IntConsumer pon = w -> {
@@ -2739,7 +2912,7 @@ public class MainActivity extends Activity {
                 pintarTx();
             };
             int pw = CatMovil.potencia;
-            t.addView(filaMasMenos("Potencia", pw >= 0 ? pw + " W" : "? W",
+            aj.addView(filaMasMenos("Potencia", pw >= 0 ? pw + " W" : "? W",
                     () -> pon.accept((pw >= 0 ? pw : rango[0]) - 1), () -> pon.accept((pw >= 0 ? pw : rango[0]) + 1),
                     () -> escribirNumero("Potencia (W)", Math.max(pw, rango[0]), rango[0], rango[1], pon)), separado(6));
             if (pw < 0) hiloCat.execute(() -> {
@@ -2747,11 +2920,10 @@ public class MainActivity extends Activity {
             });
         }
         java.util.function.IntConsumer nivel = n -> { QsoMovil.ponerNivel(n); prefs.edit().putInt("digNivelTx", QsoMovil.nivel).apply(); pintarTx(); };
-        t.addView(filaMasMenos("Nivel TX", QsoMovil.nivel + "",
+        aj.addView(filaMasMenos("Nivel TX", QsoMovil.nivel + "",
                 () -> nivel.accept(QsoMovil.nivel - 1), () -> nivel.accept(QsoMovil.nivel + 1),
                 () -> escribirNumero("Nivel del sonido hacia la emisora", QsoMovil.nivel, 0, 100, nivel)), separado(4));
-        t.addView(texto("Nivel TX: sube hasta que la emisora dé la potencia, sin que el ALC suba mucho (como «Nivel TX» del PC).", 11, GRIS, false));
-        // Opciones
+        aj.addView(texto("Nivel TX: sube hasta que la emisora dé la potencia, sin que el ALC suba mucho (como «Nivel TX» del PC).", 11, GRIS, false));
         LinearLayout fo = new LinearLayout(this);
         fo.setOrientation(LinearLayout.HORIZONTAL);
         Button sa = ficha(QsoMovil.auto ? "Secuencia auto ●" : "Secuencia auto", QsoMovil.auto);
@@ -2763,71 +2935,55 @@ public class MainActivity extends Activity {
         lo.rightMargin = dp(6);
         fo.addView(sa, lo);
         fo.addView(rp, new LinearLayout.LayoutParams(0, dp(42), 1));
-        t.addView(fo, separado(8));
-        // Botones
-        LinearLayout fb = new LinearLayout(this);
-        fb.setOrientation(LinearLayout.HORIZONTAL);
-        Button cq = boton("LLAMAR CQ", TARJETA, TEXTO);
-        cq.setBackground(fondo(TARJETA, BORDE, 12));
-        cq.setOnClickListener(v -> conConfirmacion(() -> avisoTx(QsoMovil.llamarCq())));
-        Button act = boton(tx ? "TRANSMITIENDO" : QsoMovil.txActivo ? "TX ACTIVO ●" : "ACTIVAR TX",
-                QsoMovil.txActivo ? NARANJA : VERDE, OSCURO);
-        act.setOnClickListener(v -> {
-            if (QsoMovil.txActivo) avisoTx(QsoMovil.activarTx(false));
-            else conConfirmacion(() -> avisoTx(QsoMovil.activarTx(true)));
-        });
-        LinearLayout.LayoutParams lb = new LinearLayout.LayoutParams(0, dp(52), 1);
-        lb.rightMargin = dp(6);
-        fb.addView(cq, lb);
-        fb.addView(act, new LinearLayout.LayoutParams(0, dp(52), 1));
-        t.addView(fb, separado(8));
-        LinearLayout fp = new LinearLayout(this);
-        fp.setOrientation(LinearLayout.HORIZONTAL);
-        boolean afinando = QsoMovil.emisor().afinando();
-        Button af = boton(afinando ? "AFINANDO ●" : "AFINAR", TARJETA, afinando ? NARANJA : TEXTO);
-        af.setBackground(fondo(TARJETA, afinando ? NARANJA : BORDE, 12));
-        af.setOnClickListener(v -> {
-            if (QsoMovil.emisor().afinando()) avisoTx(QsoMovil.afinar(false));
-            else conConfirmacion(() -> avisoTx(QsoMovil.afinar(true)));
-        });
-        Button pa = boton("■ PARAR", ROJO, Color.WHITE);
-        pa.setTextSize(18);
-        pa.setOnClickListener(v -> { QsoMovil.parar("Parado."); pintarTx(); });
-        LinearLayout.LayoutParams la = new LinearLayout.LayoutParams(0, dp(56), 1);
-        la.rightMargin = dp(6);
-        fp.addView(af, la);
-        fp.addView(pa, new LinearLayout.LayoutParams(0, dp(56), 2));
-        t.addView(fp, separado(6));
-        // El volumen multimedia del móvil también baja el sonido que va por la tarjeta USB a la emisora
-        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        int vm = am.getStreamVolume(AudioManager.STREAM_MUSIC), vmax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        if (vm < vmax) {
-            TextView av = texto("Volumen multimedia del móvil al " + (vmax > 0 ? vm * 100 / vmax : 0) + " %: el sonido hacia la emisora sale más bajo"
-                    + (vm == 0 ? " (a 0 NO sale nada)" : "") + ". Súbelo al máximo con los botones de volumen.", 12, vm == 0 ? ROJO : NARANJA, vm == 0);
-            t.addView(av, separado(6));
-        }
-        TextView est = texto(QsoMovil.estado, 13, tx ? ROJO : NARANJA, tx);
-        t.addView(est, separado(6));
-        // Lo último que se ha transmitido
+        aj.addView(fo, separado(8));
+        aj.addView(texto("Se corta solo: a los 6 minutos sin tocar nada, tras 5 CQ sin respuesta y si se pierde la emisora. "
+                + "Al terminar el contacto se guarda solo en Mi LOG.", 11, GRIS, false), separado(6));
+    }
+
+    /**
+     * 0.38 (Javier): registro de la sesión. Solo mis TX (rojo) y los RX que me manda la estación (verde), agrupado por
+     * estación (el contacto más reciente arriba; dentro, por orden de hora). No se borra hasta cerrar la app.
+     */
+    @SuppressWarnings("unchecked")
+    private void pintarRegistro(LinearLayout t) {
         SimpleDateFormat hms = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
         hms.setTimeZone(TimeZone.getTimeZone("UTC"));
-        // Lo que envío yo (amarillo) y lo que me contesta la estación (rojo si es para mí): las 10 últimas líneas
-        synchronized (QsoMovil.enviados) {
-            for (int i = 0; i < Math.min(10, QsoMovil.enviados.size()); i++) {
-                Object[] e = QsoMovil.enviados.get(i);
-                boolean rx = e.length > 3 && "RX".equals(e[3]);
-                String txt = (String) e[1];
-                boolean paraMi = rx && QsoMovil.mencionaMiIndicativo(txt);
-                TextView l = texto((rx ? "RX " : "TX ") + hms.format(new Date((Long) e[0])) + "  " + txt, 12, rx && !paraMi ? TEXTO : OSCURO, paraMi);
-                l.setTypeface(Typeface.MONOSPACE, paraMi ? Typeface.BOLD : Typeface.NORMAL);
-                l.setPadding(dp(6), dp(3), dp(6), dp(3));
-                l.setBackground(rx ? (paraMi ? fondo(Color.rgb(0xFF, 0x66, 0x66), 0, 6) : fondo(TARJETA, BORDE, 6))
-                        : fondo(Color.rgb(0xFF, 0xFF, 0x00), 0, 6));   // amarillo: lo que transmito (como WSJT-X); rojo: me contesta
-                t.addView(l, separado(2));
+        List<Object[]> grupos = new ArrayList<>();   // {indicativo, líneas, última, guardado}
+        synchronized (QsoMovil.registro) {
+            for (Map.Entry<String, Object[]> e : QsoMovil.registro.entrySet()) {
+                Object[] g = e.getValue();
+                List<Object[]> l = new ArrayList<>((List<Object[]>) g[0]);
+                if (l.isEmpty()) continue;
+                grupos.add(new Object[]{e.getKey(), l, ((long[]) g[1])[0], ((boolean[]) g[2])[0]});
             }
         }
-        t.addView(texto("Se corta solo: a los 6 minutos sin tocar nada, tras 5 CQ sin respuesta y si se pierde la emisora. "
-                + "Al terminar el contacto se guarda solo en Mi LOG.", 11, GRIS, false), separado(6));
+        grupos.sort((a, b) -> Long.compare((Long) b[2], (Long) a[2]));
+        t.addView(texto("REGISTRO DE LA SESIÓN (TX y RX de mis contactos)", 11, GRIS, true), separado(12));
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setBackground(fondo(LISTA, BORDE, 12));
+        caja.setPadding(dp(10), dp(6), dp(10), dp(6));
+        int lineas = 0;
+        for (Object[] g : grupos) {
+            String quien = (String) g[0];
+            boolean guardado = (Boolean) g[3];
+            LinearLayout cab = new LinearLayout(this);
+            cab.setOrientation(LinearLayout.HORIZONTAL);
+            cab.addView(texto("CQ".equals(quien) ? "Mis CQ" : quien, 12, TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1));
+            if (!"CQ".equals(quien)) cab.addView(texto(guardado ? "Terminado · en Mi LOG" : "A medias", 12, guardado ? VERDE : NARANJA, true));
+            caja.addView(cab, separado(lineas == 0 ? 2 : 10));
+            for (Object[] e : (List<Object[]>) g[1]) {
+                boolean rx = "RX".equals(e[2]);
+                TextView l = texto((rx ? "RX " : "TX ") + hms.format(new Date((Long) e[0])) + "  " + e[1], 12, rx ? VERDE : ROJO_CLARO, false);
+                l.setTypeface(Typeface.MONOSPACE);
+                caja.addView(l, separado(2));
+                lineas++;
+            }
+            lineas++;
+        }
+        if (grupos.isEmpty()) caja.addView(texto("Aquí se apunta lo que envías y lo que te contestan, agrupado por contacto.", 12, GRIS, false));
+        if (lineas > 12) t.addView(dentroDeScroll(caja, dp(300)), separado(4));   // muchas líneas: se desliza
+        else t.addView(caja, separado(4));
     }
 
     // ------------------------------------------------------------------ EN EL AIRE: Clúster (como la ventana Cluster del PC)
