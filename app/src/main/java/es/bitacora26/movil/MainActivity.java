@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.40";
+    static final String VERSION = "0.41";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -123,6 +123,7 @@ public class MainActivity extends Activity {
         actual = this;
         db = new Db(this);
         prefs = getSharedPreferences("bitacora26", MODE_PRIVATE);
+        RegistroMovil.iniciar(getApplicationContext(), prefs);   // 0.41: registro de lo que hace la app y envío de fallos
         nube = new Nube(prefs, db);
         radioclub = new RadioclubMovil(this, nube);
         qrz = new Qrz(prefs);
@@ -4979,12 +4980,36 @@ public class MainActivity extends Activity {
         opcionMas(prefs.getBoolean("verLocal", false) ? "Horas en hora local" : "Horas en UTC",
                 "Pulsa para cambiar. Se guardan siempre en UTC.", () -> { prefs.edit().putBoolean("verLocal", !prefs.getBoolean("verLocal", false)).apply(); mostrar("MAS"); });
         opcionMas("Buscar actualización", "Versión " + VERSION + ". Se mira sola al abrir la app.", () -> mirarActualizacion(true));
+        // 0.41 (Javier): registro de fallos
+        opcionMas(RegistroMovil.autoActivado() ? "Enviar los fallos automáticamente: Sí" : "Enviar los fallos automáticamente: No",
+                "Si la app tiene un fallo, manda lo último de su registro a Bitácora 26 para arreglarlo. Pulsa para cambiar.",
+                () -> { RegistroMovil.ponerAuto(!RegistroMovil.autoActivado()); mostrar("MAS"); });
+        opcionMas("Enviar el registro de fallos", "Si algo no funciona como esperas, manda lo que ha hecho la app", this::enviarRegistro);
         opcionMas("Acerca de Bitácora 26 móvil " + VERSION, "bitacora26.es · EA4IXR", () ->
                 new AlertDialog.Builder(this).setTitle("Bitácora 26 móvil " + VERSION)
                         .setMessage("Acompañante de Bitácora 26 para PC.\n\nLa hora se guarda siempre en UTC.\n\nMapa: © colaboradores de OpenStreetMap.\n\nbitacora26.es · EA4IXR")
                         .setPositiveButton("Vale", null)
                         .setNeutralButton("Abrir la web", (x, y) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://bitacora26.es"))))
                         .show());
+    }
+
+    /** 0.41: Más → Enviar el registro de fallos (con una nota opcional). */
+    private void enviarRegistro() {
+        EditText nota = new EditText(this);
+        nota.setHint("¿Qué ha pasado? (opcional)");
+        new AlertDialog.Builder(this).setTitle("Enviar el registro de fallos")
+                .setMessage("Se envía lo que ha hecho la app hoy (y ayer), la versión, el móvil y tu indicativo. Las contraseñas y claves nunca se apuntan.")
+                .setView(nota)
+                .setPositiveButton("Enviar", (d, w) -> {
+                    String n = "A mano: " + nota.getText().toString().trim();
+                    new Thread(() -> {
+                        int c = RegistroMovil.enviar(n);
+                        ui.post(() -> Toast.makeText(this, c == 200 ? "Registro enviado. ¡Gracias! (equipo " + RegistroMovil.idEquipo().toUpperCase(Locale.ROOT) + ")"
+                                : c == 429 ? "Ya se han enviado muchos: prueba dentro de un rato." : c < 0 ? "No se ha podido enviar: ¿hay Internet?" : "No se ha podido enviar (" + c + ").",
+                                Toast.LENGTH_LONG).show());
+                    }).start();
+                })
+                .setNegativeButton("Cancelar", null).show();
     }
 
     /** ¿Hay versión nueva en bitacora26.es? Al abrir, como mucho cada 6 horas; desde Más, siempre. */
