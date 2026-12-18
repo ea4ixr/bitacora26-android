@@ -72,7 +72,7 @@ final class CatMovil {
             if (REGISTRO.size() > 300) REGISTRO.subList(0, 100).clear();
         }
         // 0.41: al registro de la app, lo importante (FT8 y lo que falla); no cada orden a la emisora
-        if (t.startsWith("FT8") || t.contains("rror") || t.startsWith("No ") || t.contains("onectad")) RegistroMovil.info("Emisora: " + t);
+        RegistroMovil.info("Emisora: " + t);   // 0.43: todo lo de la emisora al registro (son pocas líneas)
     }
 
     static String registroTexto() {

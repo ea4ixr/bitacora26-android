@@ -345,6 +345,16 @@ final class QsoMovil {
         CatMovil.ponerModoDatos();
         emisor().afinar(txHz);
         estado = "AFINANDO: tono fijo a " + txHz + " Hz (máximo 30 s). PARAR para terminar.";
+        // 0.43 (Javier: «afinar no llega a la potencia»): se apunta lo que hay para poder ver la causa
+        int pApp = CatMovil.potencia;
+        new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+                int pRadio = CatMovil.leerPotencia();
+                CatMovil.registro("AFINAR: potencia puesta en la app " + pApp + " W · la emisora dice " + pRadio + " W · nivel TX " + nivel
+                        + " (" + String.format(java.util.Locale.ROOT, "%.0f", (nivel - 100) * 0.4) + " dB) · tono " + txHz + " Hz · transmitiendo " + emisor().afinando());
+            } catch (Exception ignored) { }
+        }, "AfinarRegistro").start();
         return null;
     }
 

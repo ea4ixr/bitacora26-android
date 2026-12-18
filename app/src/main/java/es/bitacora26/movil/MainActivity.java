@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.42";
+    static final String VERSION = "0.43";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2251,11 +2251,11 @@ public class MainActivity extends Activity {
         contenido.addView(ff, separado(10));
         digLista = new LinearLayout(this);
         digLista.setOrientation(LinearLayout.VERTICAL);
-        digLista.setBackground(fondo(LISTA, BORDE, 12));
         digLista.setPadding(dp(1), dp(1), dp(1), dp(1));
         // 0.38/0.39 (Javier): 10 líneas a la vista; lo más antiguo de la sesión, deslizando dentro de la lista
-        // 0.42: la altura fija va en el propio addView (antes «separado» la quitaba y la lista crecía sin fin)
-        contenido.addView(dentroDeScroll(digLista, dp(10 * 39)), altoFijo(dp(10 * 39), 6));
+        // 0.43 (Javier): como mucho 10 líneas; si hay menos, el recuadro es más corto. Se desliza por dentro y la
+        // pantalla se sigue deslizando fuera de la lista. Las esquinas de abajo, redondeadas.
+        contenido.addView(cajaDeslizante(digLista, dp(10 * 39)), separado(6));
         if ("MIO".equals(filtro))
             contenido.addView(texto("Rojo: te llama y aún no le has contestado · Ámbar: a medias · Al guardarse en Mi LOG, desaparece.", 11, GRIS, false), separado(4));
         pintarDig();
@@ -2357,6 +2357,16 @@ public class MainActivity extends Activity {
     }
 
     /** Una lista con altura fija que se desliza con el dedo dentro de la pantalla (que también se desliza). */
+    /** 0.43: recuadro redondeado con lo de dentro deslizable (como mucho «maxAlto»). */
+    private CajaDeslizante cajaDeslizante(View dentro, int maxAlto) {
+        CajaDeslizante c = new CajaDeslizante(this, maxAlto);
+        c.setBackground(fondo(LISTA, BORDE, 12));
+        c.setClipToOutline(true);
+        c.setPadding(dp(1), dp(1), dp(1), dp(1));
+        c.addView(dentro);
+        return c;
+    }
+
     private LinearLayout.LayoutParams altoFijo(int alto, int arriba) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, alto);
         p.topMargin = dp(arriba);
@@ -2988,6 +2998,7 @@ public class MainActivity extends Activity {
      * estación (el contacto más reciente arriba; dentro, por orden de hora). No se borra hasta cerrar la app.
      */
     @SuppressWarnings("unchecked")
+    private static int regScrollY = 0;
     private static final java.util.Set<String> regAbiertos = new java.util.HashSet<>();   // contactos terminados abiertos
 
     /** 0.39: tocar un contacto a medias en el registro: se vuelve a elegir esa estación para seguir. */
@@ -3025,7 +3036,6 @@ public class MainActivity extends Activity {
         t.addView(texto("REGISTRO DE LA SESIÓN (TX y RX de mis contactos)", 11, GRIS, true), separado(12));
         LinearLayout caja = new LinearLayout(this);
         caja.setOrientation(LinearLayout.VERTICAL);
-        caja.setBackground(fondo(LISTA, BORDE, 12));
         caja.setPadding(dp(10), dp(6), dp(10), dp(6));
         SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.ROOT);
         hm.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -3059,9 +3069,12 @@ public class MainActivity extends Activity {
             lineas++;
         }
         if (grupos.isEmpty()) caja.addView(texto("Aquí se apunta lo que envías y lo que te contestan, agrupado por contacto. Toca un contacto a medias para seguirlo.", 12, GRIS, false));
-        // 0.42 (Javier): unas 15 líneas a la vista; lo anterior, deslizando dentro del recuadro
-        if (lineas > 15) t.addView(dentroDeScroll(caja, dp(15 * 21)), altoFijo(dp(15 * 21), 4));
-        else t.addView(caja, separado(4));
+        // 0.42/0.43 (Javier): unas 15 líneas a la vista; lo anterior, deslizando dentro del recuadro
+        CajaDeslizante cr = cajaDeslizante(caja, dp(15 * 21));
+        cr.setOnScrollChangeListener((v, x, y, ox, oy) -> regScrollY = y);   // al repintar, se queda donde estaba
+        int volver = regScrollY;
+        cr.post(() -> cr.scrollTo(0, volver));
+        t.addView(cr, separado(4));
     }
 
     // ------------------------------------------------------------------ EN EL AIRE: Clúster (como la ventana Cluster del PC)
