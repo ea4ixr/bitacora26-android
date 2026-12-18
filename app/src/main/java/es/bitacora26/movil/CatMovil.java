@@ -200,6 +200,12 @@ final class CatMovil {
 
     /** 0.44 (Javier): mientras se transmite, se apuntan las respuestas de la emisora (medidores, menús, modo, potencia). */
     static volatile boolean diagnostico = false;
+    /** 0.47: lo último que ha dicho el medidor de potencia de la emisora (RM5, 0-255) y cuándo. */
+    static volatile int medidorPo = -1;
+    static volatile long medidorPoMs = 0;
+    /** 0.47: lo último que ha dicho la emisora a «TX;» (si está transmitiendo) y cuándo. */
+    static volatile boolean txCat = false;
+    static volatile long txCatMs = 0;
 
     /** Pregunta algo a la emisora sin esperar (la respuesta, si diagnostico, va al registro). */
     static void preguntar(String c) { RigDirecto r = rig; if (r != null) try { r.pregunta(c); } catch (Exception ignored) { } }
@@ -214,6 +220,10 @@ final class CatMovil {
             try { volumenDatos = Integer.parseInt(carga.substring(4, 7)); volumenDatosMs = System.currentTimeMillis(); } catch (Exception ignored) { }
         }
         if (p.equals("AC")) { ultimoAc = carga; ultimoAcMs = System.currentTimeMillis(); }
+        if (p.equals("TX") && !carga.isEmpty()) { txCat = carga.charAt(0) != '0'; txCatMs = System.currentTimeMillis(); }
+        if (p.equals("RM") && carga.startsWith("5") && carga.length() >= 4) {   // 0.47: medidor de potencia (PO) de Yaesu
+            try { medidorPo = Integer.parseInt(carga.substring(1, 4)); medidorPoMs = System.currentTimeMillis(); } catch (Exception ignored) { }
+        }
         if (p.equals("PC")) {
             String d = carga.replaceAll("[^0-9]", "");
             if (!d.isEmpty() && d.length() <= 3) { potencia = Integer.parseInt(d); potenciaMs = System.currentTimeMillis(); }

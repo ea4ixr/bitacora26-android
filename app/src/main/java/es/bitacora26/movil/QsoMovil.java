@@ -30,6 +30,15 @@ final class QsoMovil {
     static volatile Context app;                     // contexto de la aplicación (para el sonido)
     static volatile String miIndicativo = "", miGrid4 = "";
     static volatile Runnable alCambiar = () -> { };  // la pantalla se vuelve a pintar
+    /** 0.47: avisar en pantalla (la emisora transmite con sonido pero sin potencia). */
+    static volatile java.util.function.Consumer<String> alAvisar = t -> { };
+    static final String AVISO_SIN_POTENCIA = "La emisora está transmitiendo pero no le llega el sonido de la tarjeta USB "
+            + "(la potencia se queda a cero). Suele pasar si se conectó el cargador antes que la tarjeta.\n\n"
+            + "1. Desconecta el HUB USB del teléfono.\n"
+            + "2. Desconecta el cargador.\n"
+            + "3. Desconecta y vuelve a conectar la tarjeta USB.\n"
+            + "4. Conecta el HUB USB al teléfono.\n"
+            + "5. Conecta el cargador al HUB USB.";
     /** Guarda un contacto terminado en Mi LOG (lo pone MainActivity). */
     interface Guardador { void guardar(String call, String grid, String rstS, String rstR, long cuando, long dialHz, GeneradorFtx.Modo modo); }
     static volatile Guardador guardador;
@@ -167,6 +176,8 @@ final class QsoMovil {
         final double[] med = {0, 0, 0};   // pico, suma de cuadrados, muestras
         final boolean[] fin = {false};
         CatMovil.diagnostico = true;
+        CatMovil.medidorPo = -1;
+        final int[] sinPotencia = {0};
         for (String q : new String[]{"MD0;", "PC;", "EX0809;", "EX0810;", "EX0811;", "EX1603;", "EX1614;"}) CatMovil.preguntar(q);
         AudioDeviceInfo usbFinal = usb;
         Thread vigila = new Thread(() -> {
@@ -185,6 +196,16 @@ final class QsoMovil {
                         nm, pico > 0 ? 20 * Math.log10(pico / 32767.0) : -99, rms > 0 ? 20 * Math.log10(rms / 32767.0) : -99,
                         under, t.getPlayState(), ruta, usbFinal.getId(), nivel));
                 for (String q : new String[]{"TX;", "RM4;", "RM5;", "RM6;"}) CatMovil.preguntar(q);
+                // 0.47 (Javier): se manda sonido de verdad (más de −40 dB) y la emisora dice potencia casi cero
+                // 3 segundos seguidos → la tarjeta USB no le llega (orden de conexión cargador / tarjeta). Un aviso por transmisión.
+                boolean conSonido = rms > 0 && 20 * Math.log10(rms / 32767.0) > -40;
+                boolean poCero = CatMovil.medidorPo >= 0 && CatMovil.medidorPo <= 5 && System.currentTimeMillis() - CatMovil.medidorPoMs < 2500;
+                boolean txSi = CatMovil.txCat && System.currentTimeMillis() - CatMovil.txCatMs < 2500;
+                sinPotencia[0] = conSonido && poCero && txSi ? sinPotencia[0] + 1 : 0;
+                if (sinPotencia[0] == 3) {
+                    CatMovil.registro("AVISO: transmite con sonido pero la potencia está a cero (medidor " + CatMovil.medidorPo + "): orden de conexión de la tarjeta USB");
+                    alAvisar.accept(AVISO_SIN_POTENCIA);
+                }
             }
         }, "DiagnosticoTx");
         vigila.setDaemon(true);

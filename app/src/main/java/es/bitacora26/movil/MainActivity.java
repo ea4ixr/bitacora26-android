@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.46";
+    static final String VERSION = "0.47";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2740,6 +2740,11 @@ public class MainActivity extends Activity {
         QsoMovil.modo = () -> digMotor != null ? digMotor.modo() : digitales.GeneradorFtx.Modo.FT8;
         digitales.EmisorDigitales.RELOJ = () -> System.currentTimeMillis() + digDesfase;   // la hora corregida con la de internet
         QsoMovil.guardador = MainActivity::guardarQsoFt8;
+        QsoMovil.alAvisar = t -> { MainActivity a = actual; if (a != null) a.ui.post(() -> {
+            try {
+                new AlertDialog.Builder(a).setTitle("No sale potencia").setMessage(t).setPositiveButton("Vale", null).show();
+            } catch (Exception ignored) { }
+        }); };
         QsoMovil.alCambiar = () -> { MainActivity a = actual; if (a != null) a.ui.post(() -> { a.pintarTx(); if ("MIO".equals(a.prefs.getString("digFiltro", ""))) a.pintarDig(); }); };
         if (QsoMovil.txMsg[5].isEmpty()) QsoMovil.generarMensajes();
     }
