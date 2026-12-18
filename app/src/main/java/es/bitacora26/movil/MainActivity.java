@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.48";
+    static final String VERSION = "0.49";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -549,7 +549,7 @@ public class MainActivity extends Activity {
             t.setPadding(0, dp(3), 0, 0);
             b.addView(t);
             b.setOnClickListener(v -> {
-                if ("AIRE".equals(it[0])) prefs.edit().putString("aireVista", "DIGITALES").apply();   // 0.38: la pestaña es Digitales
+                if ("AIRE".equals(it[0])) { prefs.edit().putString("aireVista", "DIGITALES").apply(); ft8AlEntrar(); }   // 0.38: la pestaña es Digitales; 0.49: siempre FT8
                 mostrar(it[0]);
             });
             barra.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
@@ -1535,6 +1535,32 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ EN EL AIRE y RADIOCLUB (siguientes tandas)
 
+    /** 0.49 (Javier): al pulsar la pestaña Digitales se elige FT8 y la emisora va a la frecuencia de FT8 de su banda, en modo datos. */
+    private void ft8AlEntrar() {
+        boolean deCw = !"FTX".equals(prefs.getString("digTipo", "FTX"));
+        prefs.edit().putString("digTipo", "FTX").apply();
+        if (deCw) quitarCw();
+        boolean transmitiendo = QsoMovil.txActivo || QsoMovil.emisor().transmitiendo();
+        if (!"FT8".equals(modoDig().name())) {
+            if (transmitiendo) QsoMovil.parar("Se ha cambiado a FT8: transmisión parada.");
+            transmitiendo = false;
+            prefs.edit().putString("digModo", "FT8").apply();
+            if (digMotor != null) digMotor.ponerModo(modoDig());
+            QsoMovil.generarMensajes();
+        }
+        if (!CatMovil.abierta() || transmitiendo) return;   // transmitiendo en FT8 no se toca la emisora
+        long f = CatMovil.frecuencia();
+        String bnd = f > 0 ? Frecuencia.banda(f / 1_000_000.0) : null;
+        for (String[] x : FREC_FT8) if (x[0].equals(bnd)) {
+            long hz = Long.parseLong(x[1]);
+            catOrden(() -> { String e = hz == f ? null : CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModoDatos(); return e; });
+            if (hz != f) Toast.makeText(this, "FT8: emisora a " + frecCat(hz), Toast.LENGTH_SHORT).show();
+            ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
+            return;
+        }
+        Toast.makeText(this, "FT8: elige la banda en la fila de bandas.", Toast.LENGTH_SHORT).show();
+    }
+
     /** 0.38: abre una de las vistas de la pantalla "AIRE" (Digitales, Emisora, Clúster o Propagación). */
     private void abrirAire(String vista) {
         prefs.edit().putString("aireVista", vista).apply();
@@ -1561,9 +1587,19 @@ public class MainActivity extends Activity {
         }
 
         // 0.36: con la emisora conectada o escuchando FT8, siempre a mano: desconectar la emisora y cerrar todo
-        if (CatMovil.abierta() || digEscuchando()) {
+        boolean enDigitales = !"EMISORA".equals(vista) && !deMas;
+        if (CatMovil.abierta() || digEscuchando() || enDigitales) {
             LinearLayout fila = new LinearLayout(this);
             fila.setOrientation(LinearLayout.HORIZONTAL);
+            if (!CatMovil.abierta() && enDigitales) {   // 0.49 (Javier): desconectada, el botón es «Emisora» y lleva a su configuración
+                Button d = boton("Emisora", NARANJA, OSCURO);
+                d.setTextSize(13);
+                d.setBackground(fondo(NARANJA, 0, 12));
+                d.setOnClickListener(v -> abrirAire("EMISORA"));
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
+                p.rightMargin = dp(8);
+                fila.addView(d, p);
+            }
             if (CatMovil.abierta()) {
                 Button d = boton("Desconectar emisora", TARJETA, TEXTO);
                 d.setTextSize(13);
@@ -2764,7 +2800,7 @@ public class MainActivity extends Activity {
                 mostrar("AIRE");
             });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
-            p.rightMargin = dp(6);
+            p.rightMargin = "CW".equals(m) ? 0 : dp(6);
             fm.addView(b, p);
         }
         boolean oyendo = digEscuchando();
@@ -2777,8 +2813,8 @@ public class MainActivity extends Activity {
             else { Toast.makeText(this, "No veo la tarjeta de sonido USB.", Toast.LENGTH_LONG).show(); return; }
             mostrar("AIRE");
         });
-        fm.addView(esc, new LinearLayout.LayoutParams(0, dp(46), 1.2f));
         contenido.addView(fm, separado(10));   // 0.39: separado de «Desconectar emisora / Cerrar todo»
+        contenido.addView(esc, new LinearLayout.LayoutParams(-1, dp(46)) {{ topMargin = dp(8); }});   // 0.49: ESCUCHAR en su fila (con CW no cabía)
         if (!permiso) contenido.addView(texto("Toca ESCUCHAR y deja que Bitácora 26 use el sonido de la tarjeta USB.", 12, NARANJA, false), separado(6));
         else if (tarjetaUsb == null) contenido.addView(texto("No veo la tarjeta de sonido USB. Enchúfala (con el divisor si también llevas el cable del CAT) y vuelve a entrar.", 12, NARANJA, false), separado(6));
 
