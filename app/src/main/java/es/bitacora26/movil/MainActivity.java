@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.41";
+    static final String VERSION = "0.42";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -398,6 +398,32 @@ public class MainActivity extends Activity {
     /** Cómo se ve cada modo de voz digital en su botón (en el log se guarda como en el PC: DIGITALVOICE, DMR, DSTAR). */
     static String etiquetaFicha(String o) {
         return "DIGITALVOICE".equals(o) ? "DIG.\nVOICE" : "DSTAR".equals(o) ? "D-STAR" : o;
+    }
+
+    /** 0.42: las mismas fichas, en una sola fila que se desliza con el dedo; la elegida queda a la vista. */
+    private HorizontalScrollView fichasDeslizantes(String[] opciones, String elegido, java.util.function.Consumer<String> alElegir) {
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        Button[] marcada = {null};
+        for (String o : opciones) {
+            boolean si = o.equals(elegido);
+            Button b = boton(etiquetaFicha(o), si ? NARANJA : TARJETA, si ? OSCURO : TEXTO);
+            b.setTextSize(o.equals("DIGITALVOICE") ? 12 : 14);
+            b.setMinWidth(dp(58));
+            b.setMinimumWidth(dp(58));
+            b.setPadding(dp(12), 0, dp(12), 0);
+            b.setBackground(si ? fondo(NARANJA, 0, 10) : fondo(TARJETA, BORDE, 10));
+            b.setOnClickListener(v -> alElegir.accept(o));
+            if (si) marcada[0] = b;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(46));
+            p.rightMargin = dp(6);
+            fila.addView(b, p);
+        }
+        hs.addView(fila);
+        if (marcada[0] != null) hs.post(() -> hs.scrollTo(Math.max(0, marcada[0].getLeft() - dp(60)), 0));
+        return hs;
     }
 
     private LinearLayout fichas(String[] opciones, String elegido, java.util.function.Consumer<String> alElegir) {
@@ -754,9 +780,10 @@ public class MainActivity extends Activity {
         Runnable[] repintar = new Runnable[1];
         repintar[0] = () -> {
             cajaBanda.removeAllViews();
-            if (!cb) cajaBanda.addView(fichas(BANDAS_HF, bandaSel, x -> { bandaSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
+            // 0.42 (Javier): bandas y modos en una sola fila que se desliza con el dedo (ocupa menos)
+            if (!cb) cajaBanda.addView(fichasDeslizantes(BANDAS_HF, bandaSel, x -> { bandaSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
             cajaModo.removeAllViews();
-            cajaModo.addView(fichas(cb ? MODOS_CB : MODOS_HF, modoSel, x -> { modoSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
+            cajaModo.addView(fichasDeslizantes(cb ? MODOS_CB : MODOS_HF, modoSel, x -> { modoSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
         };
         repintar[0].run();
         frec.addTextChangedListener(new TextWatcher() {
