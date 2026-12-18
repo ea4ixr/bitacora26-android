@@ -1820,9 +1820,9 @@ public class MainActivity extends Activity {
         // Banda y modo
         contenido.addView(rotulo("BANDA"));
         String bandaAhora = Frecuencia.banda(CatMovil.frecuencia() / 1_000_000.0);
-        contenido.addView(fichas(BANDAS_HF, bandaAhora == null ? "" : bandaAhora, this::bandaCat));
+        contenido.addView(fichasDeslizantes(BANDAS_HF, bandaAhora == null ? "" : bandaAhora, this::bandaCat));
         contenido.addView(rotulo("MODO"));
-        contenido.addView(fichas(CAT_MODOS, CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA"), m -> {
+        contenido.addView(fichasDeslizantes(CAT_MODOS, CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA"), m -> {
             catOrden(() -> m.equals("DATA") ? CatMovil.ponerModoDatos() : CatMovil.ponerModo(m));
             // se vuelve a pintar para que se marque el modo que tiene ahora la emisora (antes se quedaba marcado el de antes)
             ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && catFrec != null) mostrar("AIRE"); }, 700);
