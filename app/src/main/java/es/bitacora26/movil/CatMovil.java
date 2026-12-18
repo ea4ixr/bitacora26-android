@@ -72,7 +72,7 @@ final class CatMovil {
             if (REGISTRO.size() > 300) REGISTRO.subList(0, 100).clear();
         }
         // 0.41: al registro de la app, lo importante (FT8 y lo que falla); no cada orden a la emisora
-        RegistroMovil.info("Emisora: " + t);   // 0.43: todo lo de la emisora al registro (son pocas líneas)
+        if (t.startsWith("FT8") || t.contains("rror") || t.startsWith("No ") || t.contains("onectad")) RegistroMovil.info("Emisora: " + t);
     }
 
     static String registroTexto() {
@@ -198,17 +198,9 @@ final class CatMovil {
         estado = "Sin conectar";
     }
 
-    /** 0.44 (Javier): mientras se transmite, se apuntan las respuestas de la emisora (medidores, menús, modo, potencia). */
-    static volatile boolean diagnostico = false;
-
-    /** Pregunta algo a la emisora sin esperar (la respuesta, si diagnostico, va al registro). */
-    static void preguntar(String c) { RigDirecto r = rig; if (r != null) try { r.pregunta(c); } catch (Exception ignored) { } }
-
     private static void respuesta(String r) {
         if (r.length() < 2) return;
         String p = r.substring(0, 2).toUpperCase(Locale.ROOT);
-        if (diagnostico && (p.equals("RM") || p.equals("TX") || p.equals("EX") || p.equals("MD") || p.equals("PC") || p.startsWith("?")))
-            registro("Emisora dice: " + r.trim());
         String carga = r.substring(2).replace(";", "");
         if (p.equals("EX") && carga.startsWith("0811") && carga.length() >= 7) {
             try { volumenDatos = Integer.parseInt(carga.substring(4, 7)); volumenDatosMs = System.currentTimeMillis(); } catch (Exception ignored) { }

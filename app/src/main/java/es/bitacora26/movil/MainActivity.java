@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.44";
+    static final String VERSION = "0.45";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -398,32 +398,6 @@ public class MainActivity extends Activity {
     /** Cómo se ve cada modo de voz digital en su botón (en el log se guarda como en el PC: DIGITALVOICE, DMR, DSTAR). */
     static String etiquetaFicha(String o) {
         return "DIGITALVOICE".equals(o) ? "DIG.\nVOICE" : "DSTAR".equals(o) ? "D-STAR" : o;
-    }
-
-    /** 0.42: las mismas fichas, en una sola fila que se desliza con el dedo; la elegida queda a la vista. */
-    private HorizontalScrollView fichasDeslizantes(String[] opciones, String elegido, java.util.function.Consumer<String> alElegir) {
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout fila = new LinearLayout(this);
-        fila.setOrientation(LinearLayout.HORIZONTAL);
-        Button[] marcada = {null};
-        for (String o : opciones) {
-            boolean si = o.equals(elegido);
-            Button b = boton(etiquetaFicha(o), si ? NARANJA : TARJETA, si ? OSCURO : TEXTO);
-            b.setTextSize(o.equals("DIGITALVOICE") ? 12 : 14);
-            b.setMinWidth(dp(58));
-            b.setMinimumWidth(dp(58));
-            b.setPadding(dp(12), 0, dp(12), 0);
-            b.setBackground(si ? fondo(NARANJA, 0, 10) : fondo(TARJETA, BORDE, 10));
-            b.setOnClickListener(v -> alElegir.accept(o));
-            if (si) marcada[0] = b;
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(46));
-            p.rightMargin = dp(6);
-            fila.addView(b, p);
-        }
-        hs.addView(fila);
-        if (marcada[0] != null) hs.post(() -> hs.scrollTo(Math.max(0, marcada[0].getLeft() - dp(60)), 0));
-        return hs;
     }
 
     private LinearLayout fichas(String[] opciones, String elegido, java.util.function.Consumer<String> alElegir) {
@@ -780,10 +754,9 @@ public class MainActivity extends Activity {
         Runnable[] repintar = new Runnable[1];
         repintar[0] = () -> {
             cajaBanda.removeAllViews();
-            // 0.42 (Javier): bandas y modos en una sola fila que se desliza con el dedo (ocupa menos)
-            if (!cb) cajaBanda.addView(fichasDeslizantes(BANDAS_HF, bandaSel, x -> { bandaSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
+            if (!cb) cajaBanda.addView(fichas(BANDAS_HF, bandaSel, x -> { bandaSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
             cajaModo.removeAllViews();
-            cajaModo.addView(fichasDeslizantes(cb ? MODOS_CB : MODOS_HF, modoSel, x -> { modoSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
+            cajaModo.addView(fichas(cb ? MODOS_CB : MODOS_HF, modoSel, x -> { modoSel = x; repintar[0].run(); if (onAir) enviarOnAir(); }));
         };
         repintar[0].run();
         frec.addTextChangedListener(new TextWatcher() {
@@ -1820,9 +1793,9 @@ public class MainActivity extends Activity {
         // Banda y modo
         contenido.addView(rotulo("BANDA"));
         String bandaAhora = Frecuencia.banda(CatMovil.frecuencia() / 1_000_000.0);
-        contenido.addView(fichasDeslizantes(BANDAS_HF, bandaAhora == null ? "" : bandaAhora, this::bandaCat));
+        contenido.addView(fichas(BANDAS_HF, bandaAhora == null ? "" : bandaAhora, this::bandaCat));
         contenido.addView(rotulo("MODO"));
-        contenido.addView(fichasDeslizantes(CAT_MODOS, CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA"), m -> {
+        contenido.addView(fichas(CAT_MODOS, CatMovil.modoTexto(CatMovil.modoPm()).replace("DIGI", "DATA"), m -> {
             catOrden(() -> m.equals("DATA") ? CatMovil.ponerModoDatos() : CatMovil.ponerModo(m));
             // se vuelve a pintar para que se marque el modo que tiene ahora la emisora (antes se quedaba marcado el de antes)
             ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && catFrec != null) mostrar("AIRE"); }, 700);
@@ -2251,11 +2224,10 @@ public class MainActivity extends Activity {
         contenido.addView(ff, separado(10));
         digLista = new LinearLayout(this);
         digLista.setOrientation(LinearLayout.VERTICAL);
+        digLista.setBackground(fondo(LISTA, BORDE, 12));
         digLista.setPadding(dp(1), dp(1), dp(1), dp(1));
         // 0.38/0.39 (Javier): 10 líneas a la vista; lo más antiguo de la sesión, deslizando dentro de la lista
-        // 0.43 (Javier): como mucho 10 líneas; si hay menos, el recuadro es más corto. Se desliza por dentro y la
-        // pantalla se sigue deslizando fuera de la lista. Las esquinas de abajo, redondeadas.
-        contenido.addView(cajaDeslizante(digLista, dp(10 * 39)), separado(6));
+        contenido.addView(dentroDeScroll(digLista, dp(10 * 39)), separado(6));
         if ("MIO".equals(filtro))
             contenido.addView(texto("Rojo: te llama y aún no le has contestado · Ámbar: a medias · Al guardarse en Mi LOG, desaparece.", 11, GRIS, false), separado(4));
         pintarDig();
@@ -2357,22 +2329,6 @@ public class MainActivity extends Activity {
     }
 
     /** Una lista con altura fija que se desliza con el dedo dentro de la pantalla (que también se desliza). */
-    /** 0.43: recuadro redondeado con lo de dentro deslizable (como mucho «maxAlto»). */
-    private CajaDeslizante cajaDeslizante(View dentro, int maxAlto) {
-        CajaDeslizante c = new CajaDeslizante(this, maxAlto);
-        c.setBackground(fondo(LISTA, BORDE, 12));
-        c.setClipToOutline(true);
-        c.setPadding(dp(1), dp(1), dp(1), dp(1));
-        c.addView(dentro);
-        return c;
-    }
-
-    private LinearLayout.LayoutParams altoFijo(int alto, int arriba) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, alto);
-        p.topMargin = dp(arriba);
-        return p;
-    }
-
     private ScrollView dentroDeScroll(View dentro, int alto) {
         ScrollView sv = new ScrollView(this);
         sv.setLayoutParams(new LinearLayout.LayoutParams(-1, alto));
@@ -2535,19 +2491,13 @@ public class MainActivity extends Activity {
      * AUTO rápido: cada 1,5 s mira el sonido tal como llega de la tarjeta y corrige el volumen de datos de la emisora.
      * Si se corta, lo baja a la mitad; si no, lo lleva hacia un nivel medio (rms ~3000) en uno o dos pasos.
      */
-    private static volatile long ultimoTxAuto = 0;
-
     private static void volumenAutoRapido() {
         double[] m = FuenteAndroid.medidaYEmpezar();
         if (m == null) return;
         double rms = m[0];
         long cortadas = (long) m[1];
         digCortado = cortadas > 0;
-        // 0.44: mientras se transmite o se afina (y justo después) el sonido medido no es el de la recepción:
-        // antes el AUTO cambiaba el volumen de la emisora durante AFINAR y al terminar (visto en el registro del 18-dic)
-        boolean tx = CatMovil.transmite() || QsoMovil.emisor().transmitiendo() || QsoMovil.emisor().afinando();
-        if (tx) ultimoTxAuto = System.currentTimeMillis();
-        if (!digVolAuto || !CatMovil.volumenPorCat() || tx || System.currentTimeMillis() - ultimoTxAuto < 3000) return;
+        if (!digVolAuto || !CatMovil.volumenPorCat() || CatMovil.transmite()) return;
         try {
             int v = CatMovil.volumenDatos >= 0 ? CatMovil.volumenDatos : CatMovil.leerVolumenDatos();
             if (v < 0) return;
@@ -3004,7 +2954,6 @@ public class MainActivity extends Activity {
      * estación (el contacto más reciente arriba; dentro, por orden de hora). No se borra hasta cerrar la app.
      */
     @SuppressWarnings("unchecked")
-    private static int regScrollY = 0;
     private static final java.util.Set<String> regAbiertos = new java.util.HashSet<>();   // contactos terminados abiertos
 
     /** 0.39: tocar un contacto a medias en el registro: se vuelve a elegir esa estación para seguir. */
@@ -3042,6 +2991,7 @@ public class MainActivity extends Activity {
         t.addView(texto("REGISTRO DE LA SESIÓN (TX y RX de mis contactos)", 11, GRIS, true), separado(12));
         LinearLayout caja = new LinearLayout(this);
         caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setBackground(fondo(LISTA, BORDE, 12));
         caja.setPadding(dp(10), dp(6), dp(10), dp(6));
         SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.ROOT);
         hm.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -3075,12 +3025,8 @@ public class MainActivity extends Activity {
             lineas++;
         }
         if (grupos.isEmpty()) caja.addView(texto("Aquí se apunta lo que envías y lo que te contestan, agrupado por contacto. Toca un contacto a medias para seguirlo.", 12, GRIS, false));
-        // 0.42/0.43 (Javier): unas 15 líneas a la vista; lo anterior, deslizando dentro del recuadro
-        CajaDeslizante cr = cajaDeslizante(caja, dp(15 * 21));
-        cr.setOnScrollChangeListener((v, x, y, ox, oy) -> regScrollY = y);   // al repintar, se queda donde estaba
-        int volver = regScrollY;
-        cr.post(() -> cr.scrollTo(0, volver));
-        t.addView(cr, separado(4));
+        if (lineas > 12) t.addView(dentroDeScroll(caja, dp(300)), separado(4));   // muchas líneas: se desliza
+        else t.addView(caja, separado(4));
     }
 
     // ------------------------------------------------------------------ EN EL AIRE: Clúster (como la ventana Cluster del PC)
