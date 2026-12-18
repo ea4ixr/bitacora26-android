@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.43";
+    static final String VERSION = "0.44";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -2535,13 +2535,19 @@ public class MainActivity extends Activity {
      * AUTO rápido: cada 1,5 s mira el sonido tal como llega de la tarjeta y corrige el volumen de datos de la emisora.
      * Si se corta, lo baja a la mitad; si no, lo lleva hacia un nivel medio (rms ~3000) en uno o dos pasos.
      */
+    private static volatile long ultimoTxAuto = 0;
+
     private static void volumenAutoRapido() {
         double[] m = FuenteAndroid.medidaYEmpezar();
         if (m == null) return;
         double rms = m[0];
         long cortadas = (long) m[1];
         digCortado = cortadas > 0;
-        if (!digVolAuto || !CatMovil.volumenPorCat() || CatMovil.transmite()) return;
+        // 0.44: mientras se transmite o se afina (y justo después) el sonido medido no es el de la recepción:
+        // antes el AUTO cambiaba el volumen de la emisora durante AFINAR y al terminar (visto en el registro del 18-dic)
+        boolean tx = CatMovil.transmite() || QsoMovil.emisor().transmitiendo() || QsoMovil.emisor().afinando();
+        if (tx) ultimoTxAuto = System.currentTimeMillis();
+        if (!digVolAuto || !CatMovil.volumenPorCat() || tx || System.currentTimeMillis() - ultimoTxAuto < 3000) return;
         try {
             int v = CatMovil.volumenDatos >= 0 ? CatMovil.volumenDatos : CatMovil.leerVolumenDatos();
             if (v < 0) return;
