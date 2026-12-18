@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.47";
+    static final String VERSION = "0.48";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -293,6 +293,7 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if ("ACTIVIDADES".equals(pantalla) || "CONFIRMACIONES".equals(pantalla) || "SERVICIOS".equals(pantalla)) mostrar("MAS");
         else if ("AIRE".equals(pantalla) && "MAS".equals(pestanaDe("AIRE"))) mostrar("MAS");   // 0.38: Clúster y Propagación vuelven a Más
+        else if ("CW_APRENDER".equals(pantalla)) mostrar("AIRE");   // 0.48
         else if (!"CONTACTO".equals(pantalla)) mostrar("CONTACTO");
         else super.onBackPressed();
     }
@@ -485,6 +486,8 @@ public class MainActivity extends Activity {
         digVolTxt = null; digTx = null;
         digCascada = null; digLista = null; digReloj = null; digNivel = null; digNivelTxt = null; digPeriodo = null; digEstadoTxt = null;
         digTurnoTxt = null; digHoraChip = null; digTxAjustes = null;
+        cwTextoVista = null; cwDatos = null;
+        if (!"CW_APRENDER".equals(p)) { cwParar(); cwManipTexto = null; cwMedidas = null; ui.removeCallbacks(relojCw); }
         ui.removeCallbacks(refrescoDig);
         if (!("AIRE".equals(p) && "DIGITALES".equals(prefs.getString("aireVista", ""))))
             getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // sigue escuchando, pero la pantalla ya se puede apagar
@@ -507,6 +510,7 @@ public class MainActivity extends Activity {
                 case "CONFIRMACIONES": pantallaConfirmaciones(); break;
                 case "SERVICIOS": pantallaServicios(); break;
                 case "LISTACB": pantallaListaCb(); break;
+                case "CW_APRENDER": pantallaAprenderCw(); break;
                 default: pantallaContacto();
             }
             if (volverA > 0 && svActual != null) { ScrollView sv = svActual; sv.post(() -> sv.scrollTo(0, volverA)); }
@@ -516,6 +520,7 @@ public class MainActivity extends Activity {
 
     private String pestanaDe(String p) {
         if ("ACTIVIDADES".equals(p) || "CONFIRMACIONES".equals(p) || "SERVICIOS".equals(p) || "LISTACB".equals(p)) return "MAS";
+        if ("CW_APRENDER".equals(p)) return "AIRE";   // 0.48: Aprender CW va dentro de Digitales
         if ("AIRE".equals(p)) {   // 0.38: la Emisora está en Contacto; Clúster y Propagación, en Más
             String v = prefs.getString("aireVista", "DIGITALES");
             if ("EMISORA".equals(v)) return "CONTACTO";
@@ -2101,6 +2106,602 @@ public class MainActivity extends Activity {
     /** «Me llaman»: una línea por estación que me ha llamado en esta sesión {indicativo, inicio, snr, mensaje} (no se borra hasta cerrar la app). */
     private static final java.util.LinkedHashMap<String, Object[]> digLlaman = new java.util.LinkedHashMap<>();
 
+    // ------------------------------------------------------------------ 0.48: CW (descodificador y Aprender CW)
+    static final String[][] FREC_CW = {{"160m", "1830000"}, {"80m", "3530000"}, {"60m", "5354000"}, {"40m", "7030000"}, {"30m", "10116000"},
+            {"20m", "14050000"}, {"17m", "18080000"}, {"15m", "21050000"}, {"12m", "24900000"}, {"10m", "28050000"}};
+    private static digitales.cw.CwDemod cwDemod;
+    private static final StringBuilder cwTexto = new StringBuilder();   // lo descodificado en esta sesión
+    private static java.util.function.BiConsumer<float[], Integer> cwOyente;
+    private static final float[] cwAnillo = new float[digitales.MotorDigitales.FS];   // el último segundo, para «Buscar señal»
+    private static int cwPos = 0;
+    private TextView cwTextoVista, cwDatos;
+
+    /** Al elegir CW: la emisora a CW en la banda en la que está y el descodificador en marcha. */
+    private void elegirCw() {
+        if (QsoMovil.txActivo || QsoMovil.emisor().transmitiendo()) QsoMovil.parar("Se ha cambiado a CW: transmisión parada.");
+        prefs.edit().putString("digTipo", "CW").apply();
+        long f = CatMovil.abierta() ? CatMovil.frecuencia() : 0;
+        String bnd = f > 0 ? Frecuencia.banda(f / 1_000_000.0) : null;
+        if (bnd != null) for (String[] x : FREC_CW) if (x[0].equals(bnd)) {
+            long hz = Long.parseLong(x[1]);
+            catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModo("CW"); return e; });
+            Toast.makeText(this, "CW: emisora a " + frecCat(hz), Toast.LENGTH_SHORT).show();
+        }
+        ponerCw();
+        mostrar("AIRE");
+    }
+
+    /** El descodificador de CW escucha el mismo sonido que DIGITALES (la tarjeta USB). */
+    private void ponerCw() {
+        if (cwDemod == null) {
+            cwDemod = new digitales.cw.CwDemod(t -> ui.post(() -> {
+                synchronized (cwTexto) { cwTexto.append(t); if (cwTexto.length() > 20000) cwTexto.delete(0, cwTexto.length() - 15000); }
+                if (cwTextoVista != null) cwTextoVista.setText(cwTexto);
+            }));
+            cwDemod.ponerTono(prefs.getInt("cwTono", 700));
+        }
+        if (cwOyente == null) {
+            cwOyente = (buf, n) -> {
+                digitales.cw.CwDemod d = cwDemod;
+                if (d != null) d.procesar(buf, n);
+                synchronized (cwAnillo) { for (int i = 0; i < n; i++) { cwAnillo[cwPos] = buf[i]; cwPos = (cwPos + 1) % cwAnillo.length; } }
+            };
+            digitales.MotorDigitales.OYENTES.add(cwOyente);
+        }
+    }
+
+    private void quitarCw() {
+        if (cwOyente != null) { digitales.MotorDigitales.OYENTES.remove(cwOyente); cwOyente = null; }
+    }
+
+    /** «Buscar señal»: la frecuencia más fuerte entre 300 y 1500 Hz del último segundo. */
+    private static double buscarTonoCw() {
+        float[] a;
+        synchronized (cwAnillo) { a = cwAnillo.clone(); }
+        double mejor = -1, hzMejor = -1, fs = digitales.MotorDigitales.FS;
+        for (double hz = 300; hz <= 1500; hz += 5) {
+            double w = 2 * Math.PI * hz / fs, c = 2 * Math.cos(w), s1 = 0, s2 = 0;
+            for (float x : a) { double s0 = x + c * s1 - s2; s2 = s1; s1 = s0; }
+            double pot = s1 * s1 + s2 * s2 - c * s1 * s2;
+            if (pot > mejor) { mejor = pot; hzMejor = hz; }
+        }
+        return hzMejor;
+    }
+
+    private void pantallaCw() {
+        ponerCw();
+        digCascada = new CascadaVista(this);
+        double tono = cwDemod.tono();
+        digCascada.ponerRaya(tono);
+        digCascada.alTocar(hz -> {
+            cwDemod.ponerTono(hz);
+            prefs.edit().putInt("cwTono", (int) hz).apply();
+            digCascada.ponerRaya(hz);
+            if (cwDatos != null) cwDatos.setText(datosCw());
+        });
+        contenido.addView(digCascada, new LinearLayout.LayoutParams(-1, dp(96)) {{ topMargin = dp(10); }});
+        contenido.addView(texto("Toca la cascada sobre la señal (raya roja) o pulsa «Buscar señal».", 11, GRIS, false), separado(4));
+        LinearLayout fila = new LinearLayout(this);
+        fila.setOrientation(LinearLayout.HORIZONTAL);
+        fila.setGravity(Gravity.CENTER_VERTICAL);
+        cwDatos = texto(datosCw(), 13, TEXTO, true);
+        fila.addView(cwDatos, new LinearLayout.LayoutParams(0, -2, 1));
+        Button buscar = ficha("Buscar señal", false);
+        buscar.setTextSize(13);
+        buscar.setOnClickListener(v -> {
+            double hz = buscarTonoCw();
+            if (hz > 0) { cwDemod.ponerTono(hz); prefs.edit().putInt("cwTono", (int) hz).apply(); digCascada.ponerRaya(hz); cwDatos.setText(datosCw()); }
+        });
+        fila.addView(buscar, new LinearLayout.LayoutParams(-2, dp(42)));
+        contenido.addView(fila, separado(8));
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setPadding(dp(12), dp(10), dp(12), dp(10));
+        cwTextoVista = texto("", 16, TEXTO, false);
+        cwTextoVista.setTypeface(Typeface.MONOSPACE);
+        synchronized (cwTexto) { cwTextoVista.setText(cwTexto.length() == 0 ? "" : cwTexto); }
+        cwTextoVista.setHint(digEscuchando() ? "Esperando CW…" : "Pulsa ESCUCHAR.");
+        cwTextoVista.setHintTextColor(GRIS);
+        caja.addView(cwTextoVista);
+        CajaDeslizante cd = cajaDeslizante(caja, dp(240));
+        contenido.addView(cd, separado(8));
+        cd.post(() -> cd.fullScroll(View.FOCUS_DOWN));
+        Button borrar = ficha("Borrar", false);
+        borrar.setOnClickListener(v -> { synchronized (cwTexto) { cwTexto.setLength(0); } cwTextoVista.setText(""); });
+        contenido.addView(borrar, new LinearLayout.LayoutParams(-2, dp(42)) {{ topMargin = dp(8); }});
+        Button aprender = boton("Aprender CW · llave en la pantalla y lecciones", NARANJA, FONDO);
+        aprender.setTextSize(14);
+        aprender.setBackground(fondo(NARANJA, 0, 12));
+        aprender.setOnClickListener(v -> mostrar("CW_APRENDER"));
+        contenido.addView(aprender, new LinearLayout.LayoutParams(-1, dp(52)) {{ topMargin = dp(14); }});
+        contenido.addView(texto("Transmitir en CW desde el móvil: todavía no (solo recibir).", 11, GRIS, false), separado(6));
+    }
+
+    private String datosCw() {
+        digitales.cw.CwDemod d = cwDemod;
+        if (d == null) return "";
+        return String.format(Locale.ROOT, "Tono %.0f Hz · %.0f ppm", d.tono(), d.ppm());
+    }
+
+    // ------------------------------------------------------------------ 0.48: Aprender CW
+    static final String KOCH = "KMURESNAPTLWI.JZ=FOY,VG5/Q92H38B?47C1D60X";
+    private TonoCw tonoCw;
+    private digitales.cw.Manipulador manipCw;
+    private digitales.cw.AnalizadorManipulacion analCw;
+    private final java.util.Random azarCw = new java.util.Random();
+    private final List<Character> bolsaCw = new ArrayList<>(), bolsaCwM = new ArrayList<>();
+    private TextView cwGrande, cwMorse, cwUltima, cwTanda, cwManipTexto, cwMedidas, cwCopiaRes;
+    private EditText cwCopia;
+    private boolean cwTandaActiva, cwEsperando, cwManipActiva, cwEsperandoManip;
+    private char cwLetra, cwLetraManip;
+    private int cwOk, cwTotal, cwMOk, cwMTotal;
+    private long cwFinTanda, cwFinManip;
+    private String cwTextoCopiar = "";
+    private final Runnable relojCw = new Runnable() {
+        @Override public void run() {
+            if (analCw != null) analCw.reloj(System.nanoTime() / 1_000_000);
+            if ("CW_APRENDER".equals(pantalla)) ui.postDelayed(this, 30);
+        }
+    };
+
+    private int cwPpm() { return prefs.getInt("cwPpm", 20); }
+    private int cwEfec() { return Math.min(cwPpm(), prefs.getInt("cwEfec", 8)); }
+    private int cwLeccion() { return Math.max(2, Math.min(KOCH.length(), prefs.getInt("cwLeccion", 2))); }
+
+    private void prepararAprenderCw() {
+        if (tonoCw == null) tonoCw = new TonoCw();
+        tonoCw.ponerTono(prefs.getInt("cwTonoPractica", 650));
+        tonoCw.ponerVolumen(prefs.getInt("cwVolumen", 70) / 100.0);
+        if (analCw == null) analCw = new digitales.cw.AnalizadorManipulacion(this::cwManipulado, cwPpm());
+        String tipo = prefs.getString("cwLlave", "RECTA");
+        digitales.cw.Manipulador.Tipo t = "YAMBICO_A".equals(tipo) ? digitales.cw.Manipulador.Tipo.YAMBICO_A
+                : "YAMBICO_B".equals(tipo) ? digitales.cw.Manipulador.Tipo.YAMBICO_B : digitales.cw.Manipulador.Tipo.RECTA;
+        if (manipCw == null) manipCw = new digitales.cw.Manipulador(t, cwPpm(), (ap, ms) -> {
+            TonoCw tc = tonoCw;
+            if (tc != null) tc.tecla(ap);
+            digitales.cw.AnalizadorManipulacion an = analCw;
+            if (an != null) an.cambio(ap, ms);
+        });
+        manipCw.ponerTipo(t);
+        manipCw.ponerPpm(cwPpm());
+        ui.removeCallbacks(relojCw);
+        ui.post(relojCw);
+    }
+
+    /** Lo que se manipula con la llave de la pantalla (letra a letra). */
+    private void cwManipulado(String s) {
+        ui.post(() -> {
+            if (cwManipActiva && cwEsperandoManip) { for (char c : s.toCharArray()) if (c != ' ') cwResponderManip(c); return; }
+            if (cwManipTexto != null) {
+                cwManipTexto.append(s);
+                CharSequence t = cwManipTexto.getText();
+                if (t.length() > 600) cwManipTexto.setText(t.subSequence(t.length() - 400, t.length()));
+            }
+            cwPintarMedidas();
+        });
+    }
+
+    private void cwPintarMedidas() {
+        if (cwMedidas == null || analCw == null) return;
+        double[] m = analCw.medidas();
+        if (Double.isNaN(m[0])) { cwMedidas.setText("Manipula unas letras y aquí verás tu velocidad y tus medidas."); return; }
+        cwMedidas.setText(String.format(Locale.ROOT, "Tu velocidad: %.0f ppm\nRayas: %s\nEspacio dentro de la letra: %s\nEspacio entre letras: %s",
+                analCw.ppm(), cwMedida(m[1], 3, "cortas", "largas"), cwMedida(m[2], 1, "cortos", "largos"), cwMedida(m[3], 3, "cortos", "largos")));
+    }
+
+    private static String cwMedida(double v, double ideal, String corto, String largo) {
+        if (Double.isNaN(v)) return "—";
+        double r = v / ideal;
+        return String.format(Locale.ROOT, "%s (%.1f puntos; deberían ser %.0f)", r > 0.8 && r < 1.25 ? "bien" : r < 1 ? "algo " + corto : "algo " + largo, v, ideal);
+    }
+
+    /** Hace sonar un texto en CW por el altavoz del móvil (velocidad y espaciado Farnsworth de los ajustes). */
+    private void cwTocar(String texto, Runnable alAcabar) {
+        if (tonoCw == null) return;
+        double ppm = cwPpm(), efec = cwEfec();
+        double farns = efec >= ppm ? 1 : Math.max(1, (60 * ppm - 37.2 * efec) / (19 * 1.2 * efec));
+        List<Double> el = new ArrayList<>(digitales.cw.CwMod.elementos(texto, farns));
+        el.add(0, -2.0);
+        tonoCw.tocar(digitales.cw.CwMod.audio(el, TonoCw.FS, ppm, prefs.getInt("cwTonoPractica", 650), 5), alAcabar);
+    }
+
+    private static String cwCodigo(char c) {
+        String m = digitales.cw.Morse.codigo(String.valueOf(c));
+        return m == null ? "" : m.replace('.', '·').replace('-', '—');
+    }
+
+    private char cwDeLaBolsa(List<Character> b) {
+        if (b.isEmpty()) {
+            String sab = KOCH.substring(0, cwLeccion());
+            for (int r = 0; r < 3; r++) for (char c : sab.toCharArray()) b.add(c);
+            if (sab.length() >= 4) b.add(sab.charAt(sab.length() - 1));
+            java.util.Collections.shuffle(b, azarCw);
+        }
+        return b.remove(b.size() - 1);
+    }
+
+    private void pantallaAprenderCw() {
+        prepararAprenderCw();
+        String vista = prefs.getString("cwVista", "LLAVE");
+        contenido.addView(titulo("Aprender CW"));
+        Button vol = boton("‹ Volver a CW", TARJETA, TEXTO);
+        vol.setTextSize(13);
+        vol.setBackground(fondo(TARJETA, BORDE, 12));
+        vol.setOnClickListener(v -> { cwParar(); mostrar("AIRE"); });
+        contenido.addView(vol, new LinearLayout.LayoutParams(-2, dp(42)));
+        String[][] vistas = {{"LLAVE", "Llave"}, {"ESCUCHAR", "Oír letras"}, {"MANIPULAR", "Manipular letras"}, {"COPIAR", "Copiar"}, {"AJUSTES", "Ajustes"}};
+        String[] et = new String[vistas.length];
+        String elegida = vistas[0][1];
+        for (int i = 0; i < vistas.length; i++) { et[i] = vistas[i][1]; if (vistas[i][0].equals(vista)) elegida = vistas[i][1]; }
+        contenido.addView(fichasDeslizantes(et, elegida, x -> {
+            for (String[] v2 : vistas) if (v2[1].equals(x)) { cwParar(); prefs.edit().putString("cwVista", v2[0]).apply(); mostrar("CW_APRENDER"); }
+        }), separado(10));
+        switch (vista) {
+            case "ESCUCHAR": cwVistaEscuchar(); break;
+            case "MANIPULAR": cwVistaManipular(); break;
+            case "COPIAR": cwVistaCopiar(); break;
+            case "AJUSTES": cwVistaAjustes(); break;
+            default: cwVistaLlave();
+        }
+    }
+
+    private void cwParar() {
+        cwTandaActiva = false; cwEsperando = false; cwManipActiva = false; cwEsperandoManip = false;
+        if (tonoCw != null) { tonoCw.pararTexto(); tonoCw.tecla(false); }
+        if (manipCw != null) manipCw.contactos(0);
+    }
+
+    /** La llave en la pantalla: vertical (un botón) o paddle (dos botones: punto y raya). */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private View cwLlave() {
+        boolean paddle = !"RECTA".equals(prefs.getString("cwLlave", "RECTA"));
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.HORIZONTAL);
+        int[] bits = {0};
+        String[][] botones = paddle ? new String[][]{{"·", "1"}, {"—", "2"}} : new String[][]{{"PULSA AQUÍ", "1"}};
+        for (String[] bt : botones) {
+            int bit = Integer.parseInt(bt[1]);
+            TextView t = texto(bt[0], paddle ? 44 : 22, OSCURO, true);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(fondo(NARANJA, 0, 18));
+            t.setOnTouchListener((v, e) -> {
+                int a = e.getActionMasked();
+                if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    bits[0] |= bit;
+                    v.setBackground(fondo(Color.rgb(255, 214, 120), 0, 18));
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                    bits[0] &= ~bit;
+                    v.setBackground(fondo(NARANJA, 0, 18));
+                } else return true;
+                if (manipCw != null) manipCw.contactos(bits[0]);
+                return true;
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(150), 1);
+            if (paddle && bit == 1) p.rightMargin = dp(10);
+            f.addView(t, p);
+        }
+        return f;
+    }
+
+    private void cwVistaLlave() {
+        boolean paddle = !"RECTA".equals(prefs.getString("cwLlave", "RECTA"));
+        contenido.addView(texto(paddle ? "Paddle: la izquierda hace puntos y la derecha rayas (yámbico " + ("YAMBICO_B".equals(prefs.getString("cwLlave", "")) ? "B" : "A")
+                + ", " + cwPpm() + " ppm). Cámbialo en Ajustes." : "Llave vertical: suena mientras pulsas. Cámbiala a paddle en Ajustes.", 12, GRIS, false));
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setPadding(dp(12), dp(10), dp(12), dp(10));
+        cwManipTexto = texto("", 18, TEXTO, true);
+        cwManipTexto.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        cwManipTexto.setHint("Lo que manipulas sale aquí");
+        cwManipTexto.setHintTextColor(GRIS);
+        caja.addView(cwManipTexto);
+        contenido.addView(cajaDeslizante(caja, dp(120)), separado(8));
+        cwMedidas = texto("", 13, TEXTO, false);
+        contenido.addView(cwMedidas, separado(8));
+        cwPintarMedidas();
+        contenido.addView(cwLlave(), separado(12));
+        Button borrar = ficha("Borrar", false);
+        borrar.setOnClickListener(v -> { if (analCw != null) analCw.borrar(); cwManipTexto.setText(""); cwPintarMedidas(); });
+        contenido.addView(borrar, new LinearLayout.LayoutParams(-2, dp(42)) {{ topMargin = dp(10); }});
+    }
+
+    private void cwVistaEscuchar() {
+        int n = cwLeccion();
+        contenido.addView(texto("Lección " + (n - 1) + " · " + n + " letras · " + cwPpm() + " ppm (espaciado a " + cwEfec() + ")", 13, NARANJA, true));
+        cwGrande = texto("?", 72, TEXTO, true);
+        cwGrande.setGravity(Gravity.CENTER);
+        cwGrande.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        contenido.addView(cwGrande, separado(4));
+        cwMorse = texto("pulsa Empezar", 20, GRIS, false);
+        cwMorse.setGravity(Gravity.CENTER);
+        contenido.addView(cwMorse);
+        LinearLayout fb = new LinearLayout(this);
+        fb.setOrientation(LinearLayout.HORIZONTAL);
+        Button emp = boton(cwTandaActiva ? "Parar" : "Empezar (2 min)", NARANJA, OSCURO);
+        emp.setBackground(fondo(NARANJA, 0, 12));
+        emp.setOnClickListener(v -> { if (cwTandaActiva) { cwParar(); mostrar("CW_APRENDER"); } else { cwOk = cwTotal = 0; cwTandaActiva = true; cwFinTanda = System.currentTimeMillis() + 120_000; emp.setText("Parar"); cwSiguiente(); } });
+        Button rep = ficha("Repetir", false);
+        rep.setOnClickListener(v -> { if (cwLetra != 0) cwTocar(String.valueOf(cwLetra), null); });
+        Button ver = ficha("Ver letra", false);
+        ver.setOnClickListener(v -> { if (cwLetra != 0) { cwGrande.setText(String.valueOf(cwLetra)); cwMorse.setText(cwCodigo(cwLetra)); } });
+        fb.addView(emp, new LinearLayout.LayoutParams(0, dp(48), 1.3f) {{ rightMargin = dp(6); }});
+        fb.addView(rep, new LinearLayout.LayoutParams(0, dp(48), 1) {{ rightMargin = dp(6); }});
+        fb.addView(ver, new LinearLayout.LayoutParams(0, dp(48), 1));
+        contenido.addView(fb, separado(10));
+        cwUltima = texto("—", 14, TEXTO, true);
+        cwTanda = texto("", 13, GRIS, false);
+        contenido.addView(cwUltima, separado(8));
+        contenido.addView(cwTanda);
+        contenido.addView(texto("Toca la letra que has oído (la ámbar es la nueva):", 12, GRIS, false), separado(10));
+        // Letras de la lección, en filas de 7
+        LinearLayout todas = new LinearLayout(this);
+        todas.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout fila = null;
+        for (int i = 0; i < n; i++) {
+            if (i % 7 == 0) { fila = new LinearLayout(this); fila.setOrientation(LinearLayout.HORIZONTAL); todas.addView(fila, separado(i == 0 ? 0 : 6)); }
+            char ch = KOCH.charAt(i);
+            Button b = boton(String.valueOf(ch), i == n - 1 ? NARANJA : TARJETA, i == n - 1 ? OSCURO : TEXTO);
+            b.setTextSize(18);
+            b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            b.setBackground(i == n - 1 ? fondo(NARANJA, 0, 10) : fondo(TARJETA, BORDE, 10));
+            b.setOnClickListener(v -> { if (cwTandaActiva) { if (cwEsperando) cwResponder(ch); } else { cwGrande.setText(String.valueOf(ch)); cwMorse.setText(cwCodigo(ch)); cwTocar(String.valueOf(ch), null); } });
+            fila.addView(b, new LinearLayout.LayoutParams(0, dp(46), 1) {{ rightMargin = dp(4); }});
+        }
+        if (fila != null) for (int i = n % 7; i != 0 && i < 7; i++) fila.addView(new View(this), new LinearLayout.LayoutParams(0, dp(46), 1) {{ rightMargin = dp(4); }});
+        contenido.addView(todas, separado(6));
+        contenido.addView(texto(cwEstadoLeccion(), 12, GRIS, false), separado(10));
+        contenido.addView(texto("Para pasar de lección: al menos 20 letras con un 90 % oyendo y otro 90 % manipulando.", 11, GRIS, false), separado(4));
+    }
+
+    private String cwEstadoLeccion() {
+        int n = cwLeccion();
+        return "Oír esta lección: " + (prefs.getInt("cwOkEsc", 0) >= n ? "superado" : "pendiente")
+                + " · Manipular esta lección: " + (prefs.getInt("cwOkMan", 0) >= n ? "superado" : "pendiente");
+    }
+
+    private void cwSiguiente() {
+        if (!cwTandaActiva || !"CW_APRENDER".equals(pantalla)) return;
+        if (System.currentTimeMillis() > cwFinTanda) { cwAcabarTanda(); return; }
+        cwLetra = cwDeLaBolsa(bolsaCw);
+        cwGrande.setText("?");
+        cwGrande.setTextColor(TEXTO);
+        cwMorse.setText("escucha…");
+        cwEsperando = true;
+        cwTocar(String.valueOf(cwLetra), null);
+    }
+
+    private void cwResponder(char c) {
+        cwEsperando = false;
+        boolean bien = c == cwLetra;
+        cwTotal++;
+        if (bien) cwOk++;
+        cwGrande.setText(String.valueOf(cwLetra));
+        cwGrande.setTextColor(bien ? VERDE : ROJO);
+        cwMorse.setText(cwCodigo(cwLetra));
+        cwUltima.setText(bien ? cwLetra + " · correcto" : "era " + cwLetra + ", tocaste " + c);
+        cwUltima.setTextColor(bien ? VERDE : ROJO);
+        cwTanda.setText(cwOk + " de " + cwTotal + " (" + (100 * cwOk / cwTotal) + " %)");
+        ui.postDelayed(this::cwSiguiente, bien ? 500 : 1300);
+    }
+
+    private void cwAcabarTanda() {
+        cwTandaActiva = false;
+        int pct = cwTotal == 0 ? 0 : 100 * cwOk / cwTotal;
+        String msg = "Tanda terminada: " + cwOk + " de " + cwTotal + " (" + pct + " %).";
+        if (cwTotal >= 20 && pct >= 90 && cwLeccion() < KOCH.length()) { prefs.edit().putInt("cwOkEsc", cwLeccion()).apply(); msg += "\n¡Muy bien! Oír esta lección: superado." + cwSubir(); }
+        else if (cwTotal < 20) msg += "\nHaz al menos 20 letras en la tanda para poder pasar de lección.";
+        else msg += "\nNecesitas un 90 % para pasar de lección. ¡Otra tanda!";
+        new AlertDialog.Builder(this).setTitle("Aprender CW").setMessage(msg).setPositiveButton("Vale", (d, w) -> mostrar("CW_APRENDER")).show();
+    }
+
+    private String cwSubir() {
+        int n = cwLeccion();
+        boolean esc = prefs.getInt("cwOkEsc", 0) >= n, man = prefs.getInt("cwOkMan", 0) >= n;
+        if (esc && man && n < KOCH.length()) {
+            prefs.edit().putInt("cwLeccion", n + 1).apply();
+            bolsaCw.clear(); bolsaCwM.clear();
+            return "\n¡Lección superada oyendo y manipulando! Letra nueva: «" + KOCH.charAt(n) + "».";
+        }
+        return !man ? "\nAhora supérala también en «Manipular letras»." : "\nAhora supérala también en «Oír letras».";
+    }
+
+    private void cwVistaManipular() {
+        contenido.addView(texto("Lección " + (cwLeccion() - 1) + " · manipula la letra que sale, con la llave de abajo. Al acabar la letra, deja un silencio corto.", 12, GRIS, false));
+        cwGrande = texto("?", 72, TEXTO, true);
+        cwGrande.setGravity(Gravity.CENTER);
+        cwGrande.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        contenido.addView(cwGrande, separado(4));
+        cwMorse = texto("pulsa Empezar", 20, GRIS, false);
+        cwMorse.setGravity(Gravity.CENTER);
+        contenido.addView(cwMorse);
+        LinearLayout fb = new LinearLayout(this);
+        fb.setOrientation(LinearLayout.HORIZONTAL);
+        Button emp = boton(cwManipActiva ? "Parar" : "Empezar (2 min)", NARANJA, OSCURO);
+        emp.setBackground(fondo(NARANJA, 0, 12));
+        emp.setOnClickListener(v -> {
+            if (cwManipActiva) { cwParar(); mostrar("CW_APRENDER"); return; }
+            cwMOk = cwMTotal = 0; cwManipActiva = true; cwFinManip = System.currentTimeMillis() + 120_000; emp.setText("Parar");
+            if (analCw != null) analCw.borrar();
+            cwSiguienteManip();
+        });
+        Button oir = ficha("Oír cómo suena", false);
+        oir.setOnClickListener(v -> { if (cwLetraManip != 0) cwTocar(String.valueOf(cwLetraManip), null); });
+        Button saltar = ficha("Saltar", false);
+        saltar.setOnClickListener(v -> { if (cwEsperandoManip) cwSiguienteManip(); });
+        fb.addView(emp, new LinearLayout.LayoutParams(0, dp(48), 1.3f) {{ rightMargin = dp(6); }});
+        fb.addView(oir, new LinearLayout.LayoutParams(0, dp(48), 1.2f) {{ rightMargin = dp(6); }});
+        fb.addView(saltar, new LinearLayout.LayoutParams(0, dp(48), 0.8f));
+        contenido.addView(fb, separado(10));
+        cwUltima = texto("—", 14, TEXTO, true);
+        cwTanda = texto("", 13, GRIS, false);
+        contenido.addView(cwUltima, separado(8));
+        contenido.addView(cwTanda);
+        contenido.addView(cwLlave(), separado(12));
+        contenido.addView(texto(cwEstadoLeccion(), 12, GRIS, false), separado(10));
+    }
+
+    private void cwSiguienteManip() {
+        if (!cwManipActiva || !"CW_APRENDER".equals(pantalla)) return;
+        if (System.currentTimeMillis() > cwFinManip) { cwAcabarManip(); return; }
+        cwLetraManip = cwDeLaBolsa(bolsaCwM);
+        cwGrande.setText(String.valueOf(cwLetraManip));
+        cwGrande.setTextColor(TEXTO);
+        cwMorse.setText(cwCodigo(cwLetraManip));
+        cwEsperandoManip = true;
+    }
+
+    private void cwResponderManip(char c) {
+        cwEsperandoManip = false;
+        boolean bien = c == cwLetraManip;
+        cwMTotal++;
+        if (bien) cwMOk++;
+        cwGrande.setTextColor(bien ? VERDE : ROJO);
+        cwUltima.setText(bien ? cwLetraManip + " · correcto" : "mandaste " + (c == '_' ? "algo que no es una letra" : "«" + c + "» (" + cwCodigo(c) + ")"));
+        cwUltima.setTextColor(bien ? VERDE : ROJO);
+        cwTanda.setText(cwMOk + " de " + cwMTotal + " (" + (100 * cwMOk / cwMTotal) + " %)");
+        if (!bien) cwTocar(String.valueOf(cwLetraManip), null);
+        ui.postDelayed(this::cwSiguienteManip, bien ? 600 : 1800);
+    }
+
+    private void cwAcabarManip() {
+        cwManipActiva = false;
+        int pct = cwMTotal == 0 ? 0 : 100 * cwMOk / cwMTotal;
+        String msg = "Tanda terminada: " + cwMOk + " de " + cwMTotal + " (" + pct + " %).";
+        if (cwMTotal >= 20 && pct >= 90 && cwLeccion() < KOCH.length()) { prefs.edit().putInt("cwOkMan", cwLeccion()).apply(); msg += "\n¡Muy bien! Manipular esta lección: superado." + cwSubir(); }
+        else if (cwMTotal < 20) msg += "\nManipula al menos 20 letras en la tanda para poder superar la lección.";
+        else msg += "\nNecesitas un 90 % para superar la lección. ¡Otra tanda!";
+        new AlertDialog.Builder(this).setTitle("Aprender CW").setMessage(msg).setPositiveButton("Vale", (d, w) -> mostrar("CW_APRENDER")).show();
+    }
+
+    private static final String[] CW_PREFIJOS = {"EA1", "EA2", "EA3", "EA4", "EA5", "EA6", "EA7", "EA8", "EB1", "EC4", "DL", "DK", "F", "G", "M", "I", "IK", "IZ",
+            "K", "W", "N", "AA", "VE", "JA", "OK", "SP", "ON", "PA", "HB9", "OE", "CT", "LZ", "YO", "UA", "RX", "9A", "S5", "OM", "LA", "SM", "OH", "OZ", "4X", "LU", "PY", "VK", "ZL"};
+    private static final String[] CW_ABREV = {"CQ", "DE", "TNX", "TU", "73", "RST", "UR", "NAME", "QTH", "HW?", "BK", "K", "<KN>", "<SK>", "599", "5NN", "GM", "GA",
+            "GE", "FB", "OM", "YL", "WX", "RIG", "ANT", "PWR", "AGN", "PSE", "QRZ?", "QSL", "QRM", "QRN", "QSB", "QRP", "ES", "HR", "R", "=", "CFM", "GL", "DX"};
+    private static final String[] CW_NOMBRES = {"JUAN", "PEPE", "ANA", "LUIS", "PIERRE", "HANS", "JOHN", "MARIO", "JAN", "PAUL", "TONI", "MIKE", "JOSE", "ELENA"};
+    private static final String[] CW_QTHS = {"MADRID", "SEVILLA", "LYON", "BERLIN", "LONDON", "ROMA", "PRAHA", "WIEN", "LISBOA", "OSLO", "BOSTON", "TOKYO", "VALENCIA"};
+    private static final String[] CW_FRASES = {"HOLA DESDE MADRID", "BUENAS NOCHES Y GRACIAS", "LA PROPAGACION ESTA BIEN", "MI ANTENA ES UN DIPOLO",
+            "HOY HACE BUEN TIEMPO", "NOS VEMOS EN LA BANDA", "GRACIAS POR EL CONTACTO", "EL RADIOCLUB TE SALUDA"};
+
+    private String cwIndicativoAzar() {
+        String p = CW_PREFIJOS[azarCw.nextInt(CW_PREFIJOS.length)];
+        if (!Character.isDigit(p.charAt(p.length() - 1))) p += azarCw.nextInt(10);
+        StringBuilder s = new StringBuilder(p);
+        for (int i = 0, n = 1 + azarCw.nextInt(3); i < n; i++) s.append((char) ('A' + azarCw.nextInt(26)));
+        return s.toString();
+    }
+
+    private String cwGenerarCopia(String tipo) {
+        StringBuilder s = new StringBuilder();
+        switch (tipo) {
+            case "ABREV": for (int i = 0; i < 7; i++) s.append(i > 0 ? " " : "").append(CW_ABREV[azarCw.nextInt(CW_ABREV.length)]); break;
+            case "QSO": s.append(cwIndicativoAzar()).append(" DE ").append(cwIndicativoAzar()).append(" GM UR RST 5NN NAME ").append(CW_NOMBRES[azarCw.nextInt(CW_NOMBRES.length)])
+                    .append(" QTH ").append(CW_QTHS[azarCw.nextInt(CW_QTHS.length)]).append(" HW? <KN>"); break;
+            case "TEXTO": s.append(CW_FRASES[azarCw.nextInt(CW_FRASES.length)]); break;
+            default: for (int i = 0; i < 5; i++) s.append(i > 0 ? " " : "").append(cwIndicativoAzar());
+        }
+        return s.toString();
+    }
+
+    private void cwVistaCopiar() {
+        String tipo = prefs.getString("cwCopiaTipo", "INDICATIVOS");
+        String[][] tipos = {{"INDICATIVOS", "Indicativos"}, {"ABREV", "Abreviaturas"}, {"QSO", "QSO típico"}, {"TEXTO", "Texto en español"}};
+        String[] et = new String[tipos.length];
+        String el = tipos[0][1];
+        for (int i = 0; i < tipos.length; i++) { et[i] = tipos[i][1]; if (tipos[i][0].equals(tipo)) el = tipos[i][1]; }
+        contenido.addView(fichasDeslizantes(et, el, x -> { for (String[] t : tipos) if (t[1].equals(x)) { prefs.edit().putString("cwCopiaTipo", t[0]).apply(); cwTextoCopiar = ""; mostrar("CW_APRENDER"); } }));
+        contenido.addView(texto("Escucha y escribe lo que oyes (separa las palabras con espacios).", 12, GRIS, false), separado(8));
+        cwCopia = new EditText(this);
+        cwCopia.setTextColor(TEXTO);
+        cwCopia.setTypeface(Typeface.MONOSPACE);
+        cwCopia.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        cwCopia.setBackground(fondo(LISTA, BORDE, 10));
+        cwCopia.setPadding(dp(12), dp(10), dp(12), dp(10));
+        contenido.addView(cwCopia, separado(6));
+        cwCopiaRes = texto("", 18, TEXTO, true);
+        cwCopiaRes.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        contenido.addView(cwCopiaRes, separado(8));
+        LinearLayout fb = new LinearLayout(this);
+        fb.setOrientation(LinearLayout.HORIZONTAL);
+        Button otra = boton("Otra", NARANJA, OSCURO);
+        otra.setBackground(fondo(NARANJA, 0, 12));
+        otra.setOnClickListener(v -> { cwTextoCopiar = cwGenerarCopia(prefs.getString("cwCopiaTipo", "INDICATIVOS")); cwCopia.setText(""); cwCopiaRes.setText(""); cwTocar(cwTextoCopiar, null); });
+        Button oir = ficha("Volver a oír", false);
+        oir.setOnClickListener(v -> { if (!cwTextoCopiar.isEmpty()) cwTocar(cwTextoCopiar, null); });
+        Button comp = ficha("Comprobar", false);
+        comp.setOnClickListener(v -> cwComprobarCopia());
+        fb.addView(otra, new LinearLayout.LayoutParams(0, dp(48), 1) {{ rightMargin = dp(6); }});
+        fb.addView(oir, new LinearLayout.LayoutParams(0, dp(48), 1.2f) {{ rightMargin = dp(6); }});
+        fb.addView(comp, new LinearLayout.LayoutParams(0, dp(48), 1.1f));
+        contenido.addView(fb, separado(10));
+    }
+
+    /** Compara lo escrito con lo que sonó, letra a letra (verde bien, rojo mal). */
+    private void cwComprobarCopia() {
+        if (cwTextoCopiar.isEmpty()) return;
+        String ref = cwTextoCopiar.replace("<", "").replace(">", ""), yo = cwCopia.getText().toString().trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+        int[][] d = new int[ref.length() + 1][yo.length() + 1];
+        for (int i = 0; i <= ref.length(); i++) d[i][0] = i;
+        for (int j = 0; j <= yo.length(); j++) d[0][j] = j;
+        for (int i = 1; i <= ref.length(); i++) for (int j = 1; j <= yo.length(); j++)
+            d[i][j] = Math.min(Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1), d[i - 1][j - 1] + (ref.charAt(i - 1) == yo.charAt(j - 1) ? 0 : 1));
+        boolean[] bien = new boolean[ref.length()];
+        int i = ref.length(), j = yo.length();
+        while (i > 0 && j > 0) {
+            if (ref.charAt(i - 1) == yo.charAt(j - 1) && d[i][j] == d[i - 1][j - 1]) { bien[i - 1] = true; i--; j--; }
+            else if (d[i][j] == d[i - 1][j - 1] + 1) { i--; j--; }
+            else if (d[i][j] == d[i - 1][j] + 1) i--; else j--;
+        }
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        int ok = 0, total = 0;
+        for (int k = 0; k < ref.length(); k++) {
+            char c = ref.charAt(k);
+            if (c != ' ') { total++; if (bien[k]) ok++; }
+            int ini = sb.length();
+            sb.append(c);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(bien[k] || c == ' ' ? VERDE : ROJO), ini, ini + 1, 0);
+            if (!bien[k] && c != ' ') sb.setSpan(new android.text.style.UnderlineSpan(), ini, ini + 1, 0);
+        }
+        sb.append("\n").append(String.valueOf(ok)).append(" de ").append(String.valueOf(total)).append(" letras (").append(String.valueOf(total == 0 ? 0 : 100 * ok / total)).append(" %)");
+        cwCopiaRes.setText(sb);
+    }
+
+    private void cwVistaAjustes() {
+        LinearLayout t = tarjeta();
+        t.addView(texto("LLAVE", 12, GRIS, true));
+        String tipo = prefs.getString("cwLlave", "RECTA");
+        String[][] tipos = {{"RECTA", "Vertical"}, {"YAMBICO_A", "Paddle A"}, {"YAMBICO_B", "Paddle B"}};
+        String[] et = new String[tipos.length];
+        String el = tipos[0][1];
+        for (int i = 0; i < tipos.length; i++) { et[i] = tipos[i][1]; if (tipos[i][0].equals(tipo)) el = tipos[i][1]; }
+        t.addView(fichasDeslizantes(et, el, x -> { for (String[] tp : tipos) if (tp[1].equals(x)) { prefs.edit().putString("cwLlave", tp[0]).apply(); prepararAprenderCw(); mostrar("CW_APRENDER"); } }), separado(6));
+        t.addView(texto("Paddle A y B: con las dos palas apretadas alterna punto y raya; el B añade un elemento más al soltarlas.", 11, GRIS, false), separado(4));
+        java.util.function.IntConsumer ppm = n -> { prefs.edit().putInt("cwPpm", Math.max(5, Math.min(40, n))).apply(); prepararAprenderCw(); mostrar("CW_APRENDER"); };
+        t.addView(filaMasMenos("Velocidad", cwPpm() + " ppm", () -> ppm.accept(cwPpm() - 1), () -> ppm.accept(cwPpm() + 1),
+                () -> escribirNumero("Velocidad (palabras por minuto)", cwPpm(), 5, 40, ppm)), separado(10));
+        java.util.function.IntConsumer efec = n -> { prefs.edit().putInt("cwEfec", Math.max(3, Math.min(40, n))).apply(); mostrar("CW_APRENDER"); };
+        t.addView(filaMasMenos("Espaciado", cwEfec() + " ppm", () -> efec.accept(cwEfec() - 1), () -> efec.accept(cwEfec() + 1),
+                () -> escribirNumero("Espaciado entre letras (ppm, Farnsworth)", cwEfec(), 3, 40, efec)), separado(6));
+        t.addView(texto("Espaciado: las letras suenan a la velocidad de arriba, pero con más hueco entre ellas (método Farnsworth).", 11, GRIS, false), separado(4));
+        java.util.function.IntConsumer tono = n -> { prefs.edit().putInt("cwTonoPractica", Math.max(400, Math.min(1000, n))).apply(); prepararAprenderCw(); mostrar("CW_APRENDER"); };
+        int tn = prefs.getInt("cwTonoPractica", 650);
+        t.addView(filaMasMenos("Tono", tn + " Hz", () -> tono.accept(tn - 25), () -> tono.accept(tn + 25),
+                () -> escribirNumero("Tono (Hz)", tn, 400, 1000, tono)), separado(10));
+        java.util.function.IntConsumer volu = n -> { prefs.edit().putInt("cwVolumen", Math.max(0, Math.min(100, n))).apply(); prepararAprenderCw(); mostrar("CW_APRENDER"); };
+        int vo = prefs.getInt("cwVolumen", 70);
+        t.addView(filaMasMenos("Volumen", vo + " %", () -> volu.accept(vo - 10), () -> volu.accept(vo + 10),
+                () -> escribirNumero("Volumen (%)", vo, 0, 100, volu)), separado(6));
+        t.addView(texto("LECCIÓN", 12, GRIS, true), separado(14));
+        t.addView(texto("Lección " + (cwLeccion() - 1) + " de " + (KOCH.length() - 1) + " · letras: " + KOCH.substring(0, cwLeccion()), 13, TEXTO, false), separado(4));
+        Button reset = ficha("Empezar las lecciones desde el principio", false);
+        reset.setTextSize(13);
+        reset.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Aprender CW").setMessage("¿Volver a la lección 1?")
+                .setPositiveButton("Sí", (d, w) -> { prefs.edit().putInt("cwLeccion", 2).putInt("cwOkEsc", 0).putInt("cwOkMan", 0).apply(); bolsaCw.clear(); bolsaCwM.clear(); mostrar("CW_APRENDER"); })
+                .setNegativeButton("No", null).show());
+        t.addView(reset, separado(8));
+        contenido.addView(t);
+    }
+
     private digitales.GeneradorFtx.Modo modoDig() {
         return "FT4".equals(prefs.getString("digModo", "FT8")) ? digitales.GeneradorFtx.Modo.FT4 : digitales.GeneradorFtx.Modo.FT8;
     }
@@ -2138,10 +2739,15 @@ public class MainActivity extends Activity {
         // FT8 / FT4 y ESCUCHAR
         LinearLayout fm = new LinearLayout(this);
         fm.setOrientation(LinearLayout.HORIZONTAL);
-        for (String m : new String[]{"FT8", "FT4"}) {
-            Button b = ficha(m, m.equals(modo.name()));
+        String tipo = prefs.getString("digTipo", "FTX");   // 0.48: FTX (FT8/FT4) o CW
+        for (String m : new String[]{"FT8", "FT4", "CW"}) {
+            Button b = ficha(m, "CW".equals(m) ? "CW".equals(tipo) : "FTX".equals(tipo) && m.equals(modo.name()));
             b.setOnClickListener(v -> {
-                if (m.equals(modoDig().name())) return;
+                if ("CW".equals(m)) { if (!"CW".equals(prefs.getString("digTipo", "FTX"))) elegirCw(); return; }
+                boolean deOtro = !"FTX".equals(prefs.getString("digTipo", "FTX"));
+                prefs.edit().putString("digTipo", "FTX").apply();
+                if (deOtro) quitarCw();
+                if (m.equals(modoDig().name()) && !deOtro) return;
                 if (QsoMovil.txActivo || QsoMovil.emisor().transmitiendo()) QsoMovil.parar("Se ha cambiado de modo: transmisión parada.");
                 prefs.edit().putString("digModo", m).apply();
                 if (digMotor != null) digMotor.ponerModo(modoDig());
@@ -2171,7 +2777,7 @@ public class MainActivity extends Activity {
             else { Toast.makeText(this, "No veo la tarjeta de sonido USB.", Toast.LENGTH_LONG).show(); return; }
             mostrar("AIRE");
         });
-        fm.addView(esc, new LinearLayout.LayoutParams(0, dp(46), 1.3f));
+        fm.addView(esc, new LinearLayout.LayoutParams(0, dp(46), 1.2f));
         contenido.addView(fm, separado(10));   // 0.39: separado de «Desconectar emisora / Cerrar todo»
         if (!permiso) contenido.addView(texto("Toca ESCUCHAR y deja que Bitácora 26 use el sonido de la tarjeta USB.", 12, NARANJA, false), separado(6));
         else if (tarjetaUsb == null) contenido.addView(texto("No veo la tarjeta de sonido USB. Enchúfala (con el divisor si también llevas el cable del CAT) y vuelve a entrar.", 12, NARANJA, false), separado(6));
@@ -2191,7 +2797,7 @@ public class MainActivity extends Activity {
         contenido.addView(chips, separado(8));
 
         // Bandas: una fila que se desliza con el dedo
-        String[][] tabla = modo == digitales.GeneradorFtx.Modo.FT4 ? FREC_FT4 : FREC_FT8;
+        String[][] tabla = "CW".equals(tipo) ? FREC_CW : modo == digitales.GeneradorFtx.Modo.FT4 ? FREC_FT4 : FREC_FT8;
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout fb = new LinearLayout(this);
@@ -2207,8 +2813,9 @@ public class MainActivity extends Activity {
             b.setOnClickListener(v -> {
                 if (!CatMovil.abierta()) { Toast.makeText(this, "Conecta la emisora (Contacto → Emisora) o pon tú la frecuencia en la emisora.", Toast.LENGTH_LONG).show(); return; }
                 long hz = Long.parseLong(t[1]);
-                catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModoDatos(); return e; });
-                ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
+                boolean cw = "CW".equals(prefs.getString("digTipo", "FTX"));
+                catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) { if (cw) CatMovil.ponerModo("CW"); else CatMovil.ponerModoDatos(); } return e; });
+                ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digCascada != null) mostrar("AIRE"); }, 700);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
             lp.rightMargin = dp(6);
@@ -2217,6 +2824,9 @@ public class MainActivity extends Activity {
         hs.addView(fb);
         contenido.addView(hs, separado(8));
         if (marcada[0] != null) hs.post(() -> hs.scrollTo(Math.max(0, marcada[0].getLeft() - dp(60)), 0));
+
+        // 0.48: CW (descodificar lo que suena en la emisora y Aprender CW)
+        if ("CW".equals(tipo)) { pantallaCw(); ui.removeCallbacks(refrescoDig); ui.post(refrescoDig); return; }
 
         // Cascada y turno
         digCascada = new CascadaVista(this);

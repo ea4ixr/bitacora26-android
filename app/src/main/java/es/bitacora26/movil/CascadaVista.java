@@ -24,6 +24,23 @@ final class CascadaVista extends View {
     private final Rect origen = new Rect(0, 0, ANCHO, ALTO), destino = new Rect();
     private double suelo = 0, techo = 30;
     private volatile double[] marcas = new double[0];
+    private volatile double raya = -1;   // 0.48: tono elegido (CW, RTTY): raya roja de arriba abajo
+
+    /** 0.48: dónde va la raya roja (Hz; -1 = ninguna). */
+    void ponerRaya(double hz) { raya = hz; postInvalidate(); }
+
+    /** 0.48: al tocar la cascada se avisa con la frecuencia (Hz) del sitio tocado. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    void alTocar(java.util.function.DoubleConsumer c) {
+        setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN || e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+                double hz = F_MIN + Math.max(0, Math.min(1, e.getX() / Math.max(1, getWidth()))) * (F_MAX - F_MIN);
+                c.accept(Math.round(hz / 5.0) * 5.0);
+                return true;
+            }
+            return e.getActionMasked() == android.view.MotionEvent.ACTION_UP;
+        });
+    }
 
     CascadaVista(Context c) {
         super(c);
@@ -79,6 +96,13 @@ final class CascadaVista extends View {
         for (double hz : marcas) {
             float x = (float) ((hz + 25 - F_MIN) / (F_MAX - F_MIN) * w);   // la señal ocupa unos 50 Hz desde su frecuencia
             c.drawLine(x, 0, x, 14, p);
+        }
+        if (raya > 0) {
+            Paint r = new Paint();
+            r.setColor(Color.rgb(255, 90, 79));
+            r.setStrokeWidth(4);
+            float x = (float) ((raya - F_MIN) / (F_MAX - F_MIN) * w);
+            c.drawLine(x, 0, x, getHeight(), r);
         }
         texto.setTextSize(getResources().getDisplayMetrics().density * 10);
         for (int f = 500; f < F_MAX; f += 500) {

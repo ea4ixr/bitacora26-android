@@ -75,6 +75,9 @@ public final class MotorDigitales {
      * Si no hay nadie conectado (null), no hace nada.
      */
     public static volatile java.util.function.BiConsumer<float[], Integer> DERIVACION;
+    /** Móvil 0.48: más oyentes del mismo sonido (descodificadores de CW, RTTY y WSPR), a la misma tasa que el motor. */
+    public static final java.util.concurrent.CopyOnWriteArrayList<java.util.function.BiConsumer<float[], Integer>> OYENTES =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** Fuente que recibe el audio que escucha DIGITALES (cuando la tarjeta ya la está usando DIGITALES). */
     public static Fuente audioDeDigitales() {
@@ -172,6 +175,7 @@ public final class MotorDigitales {
                 if (n <= 0) continue;
                 java.util.function.BiConsumer<float[], Integer> der = DERIVACION;
                 if (der != null) try { der.accept(buf, n); } catch (Throwable ignored) { }
+                for (java.util.function.BiConsumer<float[], Integer> oy : OYENTES) try { oy.accept(buf, n); } catch (Throwable ignored) { }
                 long ahora = reloj.getAsLong();
                 double sumaCuadrados = 0;
                 synchronized (cerrojo) {
