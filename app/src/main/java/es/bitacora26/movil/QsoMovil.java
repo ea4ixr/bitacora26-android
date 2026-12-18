@@ -167,7 +167,7 @@ final class QsoMovil {
         final double[] med = {0, 0, 0};   // pico, suma de cuadrados, muestras
         final boolean[] fin = {false};
         CatMovil.diagnostico = true;
-        for (String c : new String[]{"MD0;", "PC;", "EX0809;", "EX0810;", "EX0811;", "EX1603;", "EX1614;"}) CatMovil.preguntar(c);
+        for (String q : new String[]{"MD0;", "PC;", "EX0809;", "EX0810;", "EX0811;", "EX1603;", "EX1614;"}) CatMovil.preguntar(q);
         AudioDeviceInfo usbFinal = usb;
         Thread vigila = new Thread(() -> {
             long t0 = System.currentTimeMillis();
@@ -184,7 +184,7 @@ final class QsoMovil {
                         "TX sonido: %.0f muestras/s · pico %.1f dB · medio %.1f dB · cortes Android %d · estado %d · sale por %s (elegida id %d) · nivel TX %d",
                         nm, pico > 0 ? 20 * Math.log10(pico / 32767.0) : -99, rms > 0 ? 20 * Math.log10(rms / 32767.0) : -99,
                         under, t.getPlayState(), ruta, usbFinal.getId(), nivel));
-                for (String c : new String[]{"TX;", "RM4;", "RM5;", "RM6;"}) CatMovil.preguntar(c);
+                for (String q : new String[]{"TX;", "RM4;", "RM5;", "RM6;"}) CatMovil.preguntar(q);
             }
         }, "DiagnosticoTx");
         vigila.setDaemon(true);
