@@ -2254,7 +2254,8 @@ public class MainActivity extends Activity {
         digLista.setBackground(fondo(LISTA, BORDE, 12));
         digLista.setPadding(dp(1), dp(1), dp(1), dp(1));
         // 0.38/0.39 (Javier): 10 líneas a la vista; lo más antiguo de la sesión, deslizando dentro de la lista
-        contenido.addView(dentroDeScroll(digLista, dp(10 * 39)), separado(6));
+        // 0.42: la altura fija va en el propio addView (antes «separado» la quitaba y la lista crecía sin fin)
+        contenido.addView(dentroDeScroll(digLista, dp(10 * 39)), altoFijo(dp(10 * 39), 6));
         if ("MIO".equals(filtro))
             contenido.addView(texto("Rojo: te llama y aún no le has contestado · Ámbar: a medias · Al guardarse en Mi LOG, desaparece.", 11, GRIS, false), separado(4));
         pintarDig();
@@ -2356,6 +2357,12 @@ public class MainActivity extends Activity {
     }
 
     /** Una lista con altura fija que se desliza con el dedo dentro de la pantalla (que también se desliza). */
+    private LinearLayout.LayoutParams altoFijo(int alto, int arriba) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, alto);
+        p.topMargin = dp(arriba);
+        return p;
+    }
+
     private ScrollView dentroDeScroll(View dentro, int alto) {
         ScrollView sv = new ScrollView(this);
         sv.setLayoutParams(new LinearLayout.LayoutParams(-1, alto));
@@ -3052,7 +3059,8 @@ public class MainActivity extends Activity {
             lineas++;
         }
         if (grupos.isEmpty()) caja.addView(texto("Aquí se apunta lo que envías y lo que te contestan, agrupado por contacto. Toca un contacto a medias para seguirlo.", 12, GRIS, false));
-        if (lineas > 12) t.addView(dentroDeScroll(caja, dp(300)), separado(4));   // muchas líneas: se desliza
+        // 0.42 (Javier): unas 15 líneas a la vista; lo anterior, deslizando dentro del recuadro
+        if (lineas > 15) t.addView(dentroDeScroll(caja, dp(15 * 21)), altoFijo(dp(15 * 21), 4));
         else t.addView(caja, separado(4));
     }
 
