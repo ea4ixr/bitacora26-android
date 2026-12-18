@@ -161,16 +161,53 @@ final class QsoMovil {
         if (!t.setPreferredDevice(usb)) { t.release(); throw new Exception("Android no deja sacar el sonido por la tarjeta USB"); }
         t.play();
         final long[] escritas = {0};
+        // 0.44 (Javier: «en digital no sale la potencia»): diagnóstico cada segundo mientras suena hacia la emisora.
+        // Sonido: muestras/s, pico y nivel medio (dB respecto al máximo), cortes de Android (underruns), salida real.
+        // Emisora: menús de datos y potencia al empezar; medidores (RM4 ALC, RM5 PO, RM6 SWR) y TX cada segundo.
+        final double[] med = {0, 0, 0};   // pico, suma de cuadrados, muestras
+        final boolean[] fin = {false};
+        CatMovil.diagnostico = true;
+        for (String q : new String[]{"MD0;", "PC;", "EX0809;", "EX0810;", "EX0811;", "EX1603;", "EX1614;"}) CatMovil.preguntar(q);
+        AudioDeviceInfo usbFinal = usb;
+        Thread vigila = new Thread(() -> {
+            long t0 = System.currentTimeMillis();
+            while (!fin[0] && System.currentTimeMillis() - t0 < 200_000) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+                double pico, sc, nm;
+                synchronized (med) { pico = med[0]; sc = med[1]; nm = med[2]; med[0] = 0; med[1] = 0; med[2] = 0; }
+                double rms = nm > 0 ? Math.sqrt(sc / nm) : 0;
+                String ruta;
+                try { AudioDeviceInfo r = t.getRoutedDevice(); ruta = r == null ? "ninguna" : r.getProductName() + " (tipo " + r.getType() + ", id " + r.getId() + ")"; } catch (Exception e) { ruta = "?"; }
+                int under = -1;
+                try { under = t.getUnderrunCount(); } catch (Exception ignored) { }
+                CatMovil.registro(String.format(java.util.Locale.ROOT,
+                        "TX sonido: %.0f muestras/s · pico %.1f dB · medio %.1f dB · cortes Android %d · estado %d · sale por %s (elegida id %d) · nivel TX %d",
+                        nm, pico > 0 ? 20 * Math.log10(pico / 32767.0) : -99, rms > 0 ? 20 * Math.log10(rms / 32767.0) : -99,
+                        under, t.getPlayState(), ruta, usbFinal.getId(), nivel));
+                for (String q : new String[]{"TX;", "RM4;", "RM5;", "RM6;"}) CatMovil.preguntar(q);
+            }
+        }, "DiagnosticoTx");
+        vigila.setDaemon(true);
+        vigila.start();
         return new EmisorDigitales.Altavoz() {
             @Override public int tasa() { return fs; }
             @Override public int canales() { return 1; }
             @Override public void escribir(byte[] b, int n) {
                 short[] s = new short[n / 2];
-                for (int i = 0; i < s.length; i++) s[i] = (short) ((b[2 * i] & 0xFF) | (b[2 * i + 1] << 8));
+                double pico = 0, sc = 0;
+                for (int i = 0; i < s.length; i++) {
+                    s[i] = (short) ((b[2 * i] & 0xFF) | (b[2 * i + 1] << 8));
+                    double a = Math.abs(s[i]);
+                    if (a > pico) pico = a;
+                    sc += a * a;
+                }
+                synchronized (med) { med[0] = Math.max(med[0], pico); med[1] += sc; med[2] += s.length; }
                 t.write(s, 0, s.length);   // espera si hace falta: así el sonido sale a su ritmo
                 escritas[0] += s.length;
             }
             @Override public void terminar(boolean esperar) {
+                fin[0] = true;
+                new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException ignored) { } CatMovil.diagnostico = false; }).start();
                 try {
                     if (esperar) {
                         t.stop();   // en modo «stream», suena lo que quede y luego para
@@ -345,6 +382,16 @@ final class QsoMovil {
         CatMovil.ponerModoDatos();
         emisor().afinar(txHz);
         estado = "AFINANDO: tono fijo a " + txHz + " Hz (máximo 30 s). PARAR para terminar.";
+        // 0.43 (Javier: «afinar no llega a la potencia»): se apunta lo que hay para poder ver la causa
+        int pApp = CatMovil.potencia;
+        new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+                int pRadio = CatMovil.leerPotencia();
+                CatMovil.registro("AFINAR: potencia puesta en la app " + pApp + " W · la emisora dice " + pRadio + " W · nivel TX " + nivel
+                        + " (" + String.format(java.util.Locale.ROOT, "%.0f", (nivel - 100) * 0.4) + " dB) · tono " + txHz + " Hz · transmitiendo " + emisor().afinando());
+            } catch (Exception ignored) { }
+        }, "AfinarRegistro").start();
         return null;
     }
 
