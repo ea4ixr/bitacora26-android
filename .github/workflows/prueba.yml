@@ -31,6 +31,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           sdkmanager --install "platform-tools" "emulator" "system-images;android-34;default;x86_64" < /dev/null | tail -3
           echo no | avdmanager create avd -n prueba -k "system-images;android-34;default;x86_64" --force
           printf 'hw.lcd.width=1080\nhw.lcd.height=2340\nhw.lcd.density=420\nhw.ramSize=3072\nhw.keyboard=no\ndisk.dataPartition.size=4G\n' >> ~/.android/avd/prueba.avd/config.ini
