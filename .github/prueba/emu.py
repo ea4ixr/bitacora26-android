@@ -93,14 +93,14 @@ def pon_datos(l, **mas):
     c.execute("INSERT INTO actividades (numeral,nombre,uuid,creado,datos) VALUES (1,'NAVIDAD ÑU 1','a1',1,'')")
     for q in l: c.execute(f"INSERT INTO qsos ({','.join(q)}) VALUES ({','.join('?'*len(q))})", list(q.values()))
     c.commit(); c.execute('PRAGMA journal_mode=DELETE'); c.close()
-    u = sh(f'stat -c %U {D}').strip(); sh(f'rm -f {D}/databases/*'); adb('push', 'x.db', f'{D}/databases/bitacora26_movil.db')
+    # se escribe dentro de los archivos que ha hecho la app: así conservan su dueño y sus permisos
+    adb('push', 'x.db', '/data/local/tmp/x.db'); sh(f'cat /data/local/tmp/x.db > {D}/databases/bitacora26_movil.db; rm -f {D}/databases/*-wal {D}/databases/*-shm {D}/databases/*-journal')
     p = {'operador': 'EA4DEMO', 'tipo': 'HF', 'banda': '40m', 'modo': 'SSB', 'actDatosPedidos': True, **mas}
     x = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" + ''.join(f'<boolean name="{k}" value="{str(v).lower()}" />\n' if isinstance(v, bool) else f'<string name="{k}">{v}</string>\n' for k, v in p.items()) + '</map>\n'
-    open('p.xml', 'w').write(x); sh(f'mkdir -p {D}/shared_prefs'); adb('push', 'p.xml', f'{D}/shared_prefs/bitacora26.xml')
-    sh(f'chown -R {u}:{u} {D}/databases {D}/shared_prefs; chmod 771 {D}/databases {D}/shared_prefs; chmod 660 {D}/databases/* {D}/shared_prefs/*; restorecon -R {D}'); sh(f'rm -rf {D}/cache/exportar')
+    open('p.xml', 'w').write(x); adb('push', 'p.xml', '/data/local/tmp/p.xml'); sh(f'cat /data/local/tmp/p.xml > {D}/shared_prefs/bitacora26.xml; rm -f {D}/shared_prefs/*.bak'); sh(f'rm -rf {D}/cache/exportar')
 def abre():
     sh('cmd statusbar collapse'); sh(f'am start -n {PK}/.MainActivity')
-    if not ok('la app se abre', espera('Más', 25) is not None): dice('CIERRE:\n' + '\n'.join(x[-260:] for x in sh('logcat -d -b crash').split('\n')[:45])); dice(sh(f'dumpsys activity activities | grep -i resumed | head -3'))
+    if not ok('la app se abre', espera('Más', 25) is not None): dice('CIERRE:\n' + '\n'.join(x[-260:] for x in sh('logcat -d -b crash').split('\n')[:45])); dice(sh(f'dumpsys activity activities | grep -i resumed | head -3; ls -laZ {D}/databases {D}/shared_prefs'))
     for _ in range(3):
         n = busca(lambda n: n.t in ('No permitir', "Don't allow", 'Don’t allow', 'Ahora no'))
         if n: toca(n)
@@ -203,7 +203,7 @@ for _ in range(10):      # sin conexión de verdad: nada puede llegar al servido
     red = sh('ping -c 1 -W 2 bitacora26.es'); dice('red:', red.strip()[:100], '·', sh('dumpsys connectivity | grep -i "default network" | head -2').strip()[:120])
     if 'unknown host' in red: break      # el Android virtual no tiene ni los nombres de internet (-dns-server)
 else: dice('sigue habiendo conexión: no se prueba'); sys.exit(1)
-dice('sin conexión'); sh('input keyevent 82; wm dismiss-keyguard'); dice(sh('getprop ro.build.version.release; getprop persist.sys.locale; wm size; wm density'))
+dice('sin conexión'); sh('setenforce 0'); sh('input keyevent 82; wm dismiss-keyguard'); dice(sh('getprop ro.build.version.release; getprop persist.sys.locale; wm size; wm density'))
 nuevo = [x for x in sys.argv[1:] if x.endswith('.apk')]
 dice(adb('install', '-r', '-g', nuevo[0], t=300)); prueba('como la 0.49', como_la_049); adb('uninstall', PK); sh('logcat -c')
 dice(adb('install', '-r', '-g', nuevo[1], t=300))
