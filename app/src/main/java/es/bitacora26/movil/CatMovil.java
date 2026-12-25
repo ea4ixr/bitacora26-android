@@ -290,6 +290,25 @@ final class CatMovil {
         return poner("Mode", RigDirecto.PM_DIG_U);
     }
 
+    /**
+     * 0.50, como el PC (2.50): a una frecuencia y en un modo («DATA» = el de FT8; null = sin tocar el modo). Al cambiar de modo, la FT-891
+     * mueve la frecuencia lo que tenga puesto en PITCH (610 Hz: visto con la de Javier, 25-dic-2026). Por eso, después del modo, la frecuencia otra vez.
+     */
+    static String irA(long hz, String m) {
+        String e = ponerFrecuencia(hz);
+        if (e != null || m == null) return e;
+        if (m.equals("DATA")) ponerModoDatos(); else ponerModo(m);
+        return ponerFrecuencia(hz);
+    }
+
+    /** 0.50: al modo de FT8 sin moverse de donde está. Si ya está en datos, como siempre. */
+    static String aDatosSinMoverse() {
+        int pm = modoPm();
+        long f = pm == RigDirecto.PM_DIG_U || pm == RigDirecto.PM_DIG_L ? 0 : frecuencia();
+        String e = ponerModoDatos();
+        return e != null || f <= 0 ? e : ponerFrecuencia(f);
+    }
+
     // ---------------- Volumen del sonido que sale de la emisora hacia el móvil (0.36) ----------------
     // FT-891: menú 08-11 DATA OUT LEVEL (0-100), por CAT con la orden EX0811. EN PRUEBAS.
     static volatile int volumenDatos = -1;

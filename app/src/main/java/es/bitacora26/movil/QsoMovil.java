@@ -379,7 +379,7 @@ final class QsoMovil {
         if (motivo != null) { txActivo = false; estado = motivo; return motivo; }
         txActivo = true;
         cqSeguidos = 0;
-        CatMovil.ponerModoDatos();   // FT8 en DATA (Javier: «tiene que estar en data»)
+        CatMovil.aDatosSinMoverse();   // FT8 en DATA (Javier: «tiene que estar en data»)
         actualizarPlan();
         if (txActivo) estado = "TX activo: se transmitirá Tx" + (sel + 1) + " en el " + (primerTurno ? "1er" : "2º") + " turno · PARAR para cortar";
         return txActivo ? null : estado;
@@ -400,7 +400,7 @@ final class QsoMovil {
         if (motivo != null) return motivo;
         txActivo = false;
         emisor().ponerPlan(null);
-        CatMovil.ponerModoDatos();
+        CatMovil.aDatosSinMoverse();
         emisor().afinar(txHz);
         estado = "AFINANDO: tono fijo a " + txHz + " Hz (máximo 30 s). PARAR para terminar.";
         // 0.43 (Javier: «afinar no llega a la potencia»): se apunta lo que hay para poder ver la causa

@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.49";
+    static final String VERSION = "0.50";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -164,12 +164,15 @@ public class MainActivity extends Activity {
         vigilarRed();
         if (operador().isEmpty()) pedirIndicativo(true);
         mostrar("CONTACTO");
+        @SuppressWarnings("deprecation") Object deAntes = getLastNonConfigurationInstance();
+        if (deAntes instanceof ExportarMovil.Estado) exportando = new ExportarMovil(this, (ExportarMovil.Estado) deAntes);   // 0.50
         // Móviles conectados antes de esta versión: se leen sus cuentas de HF y CB y su locator
         if (nube.conectada() && prefs.getLong("perfilLeido", 0) == 0) fondo.execute(() -> { try { nube.leerPerfil(); } catch (Exception ignored) { } });
     }
 
     @Override protected void onDestroy() {
         if (actual == this) actual = null;
+        if (exportando != null) exportando.cerrar();   // 0.50
         if (onAir) { String c = cuentaOnAir; hiloCluster.execute(() -> nube.offAir(c)); }
         super.onDestroy();
     }
@@ -324,7 +327,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private GradientDrawable fondo(int color, int borde, int radio) {
+    GradientDrawable fondo(int color, int borde, int radio) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(dp(radio));
@@ -332,7 +335,7 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    private TextView texto(String t, int sp, int color, boolean negrita) {
+    TextView texto(String t, int sp, int color, boolean negrita) {
         TextView v = new TextView(this);
         v.setText(t);
         v.setTextSize(sp);
@@ -348,7 +351,7 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    private Button boton(String t, int fondo, int letra) {
+    Button boton(String t, int fondo, int letra) {
         Button b = new Button(this);
         b.setText(t);
         b.setAllCaps(false);
@@ -365,7 +368,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private EditText campo(String pista, boolean numerico, int sp) {
+    EditText campo(String pista, boolean numerico, int sp) {
         EditText e = new EditText(this);
         e.setHint(pista);
         e.setHintTextColor(Color.rgb(110, 125, 150));
@@ -389,7 +392,7 @@ public class MainActivity extends Activity {
         return l;
     }
 
-    private LinearLayout.LayoutParams separado(int arriba) {
+    LinearLayout.LayoutParams separado(int arriba) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.topMargin = dp(arriba);
         return p;
@@ -559,7 +562,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ CONTACTO
 
     /** Botones de elegir con el mismo aspecto que las bandas (uno elegido en naranja). */
-    private Button ficha(String t, boolean si) {
+    Button ficha(String t, boolean si) {
         Button b = boton(t, si ? NARANJA : TARJETA, si ? OSCURO : TEXTO);
         b.setTextSize(14);
         b.setBackground(si ? fondo(NARANJA, 0, 10) : fondo(TARJETA, BORDE, 10));
@@ -1387,7 +1390,7 @@ public class MainActivity extends Activity {
     }
 
     private void menuLog() {
-        String[] ops = {"Exportar ADI (todo el LOG)", "Ver confirmaciones"};
+        String[] ops = {"Exportar contactos (ADI)…", "Ver confirmaciones"};
         new AlertDialog.Builder(this).setItems(ops, (d, w) -> {
             if (w == 0) exportarAdi();
             else mostrar("CONFIRMACIONES");
@@ -1553,7 +1556,7 @@ public class MainActivity extends Activity {
         String bnd = f > 0 ? Frecuencia.banda(f / 1_000_000.0) : null;
         for (String[] x : FREC_FT8) if (x[0].equals(bnd)) {
             long hz = Long.parseLong(x[1]);
-            catOrden(() -> { String e = hz == f ? null : CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModoDatos(); return e; });
+            catOrden(() -> CatMovil.irA(hz, "DATA"));
             if (hz != f) Toast.makeText(this, "FT8: emisora a " + frecCat(hz), Toast.LENGTH_SHORT).show();
             ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
             return;
@@ -2160,7 +2163,7 @@ public class MainActivity extends Activity {
         String bnd = f > 0 ? Frecuencia.banda(f / 1_000_000.0) : null;
         if (bnd != null) for (String[] x : FREC_CW) if (x[0].equals(bnd)) {
             long hz = Long.parseLong(x[1]);
-            catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModo("CW"); return e; });
+            catOrden(() -> CatMovil.irA(hz, "CW"));
             Toast.makeText(this, "CW: emisora a " + frecCat(hz), Toast.LENGTH_SHORT).show();
         }
         ponerCw();
@@ -2793,7 +2796,7 @@ public class MainActivity extends Activity {
                 String bnd = f > 0 ? Frecuencia.banda(f / 1_000_000.0) : null;
                 if (bnd != null) for (String[] x : "FT4".equals(m) ? FREC_FT4 : FREC_FT8) if (x[0].equals(bnd)) {
                     long hz = Long.parseLong(x[1]);
-                    catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) CatMovil.ponerModoDatos(); return e; });
+                    catOrden(() -> CatMovil.irA(hz, "DATA"));
                     Toast.makeText(this, m + ": emisora a " + frecCat(hz), Toast.LENGTH_SHORT).show();
                 }
                 ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digLista != null) mostrar("AIRE"); }, 700);
@@ -2850,7 +2853,7 @@ public class MainActivity extends Activity {
                 if (!CatMovil.abierta()) { Toast.makeText(this, "Conecta la emisora (Contacto → Emisora) o pon tú la frecuencia en la emisora.", Toast.LENGTH_LONG).show(); return; }
                 long hz = Long.parseLong(t[1]);
                 boolean cw = "CW".equals(prefs.getString("digTipo", "FTX"));
-                catOrden(() -> { String e = CatMovil.ponerFrecuencia(hz); if (e == null) { if (cw) CatMovil.ponerModo("CW"); else CatMovil.ponerModoDatos(); } return e; });
+                catOrden(() -> CatMovil.irA(hz, cw ? "CW" : "DATA"));
                 ui.postDelayed(() -> { if ("AIRE".equals(pantalla) && digCascada != null) mostrar("AIRE"); }, 700);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
@@ -4181,10 +4184,8 @@ public class MainActivity extends Activity {
         if (CatMovil.abierta() && a.hz > 0) {   // 0.35: con la emisora conectada, se va a la frecuencia del aviso
             long hz = (long) a.hz;
             String mo = a.modo == null ? "" : a.modo.toUpperCase(Locale.ROOT);
-            hiloCat.execute(() -> {
-                CatMovil.ponerFrecuencia(hz);
-                if (mo.equals("CW") || mo.equals("AM") || mo.equals("FM") || mo.equals("USB") || mo.equals("LSB")) CatMovil.ponerModo(mo);
-            });
+            boolean seManda = mo.equals("CW") || mo.equals("AM") || mo.equals("FM") || mo.equals("USB") || mo.equals("LSB");
+            hiloCat.execute(() -> CatMovil.irA(hz, seManda ? mo : null));
         }
         if (onAir) enviarOnAir();
         mostrar("CONTACTO");
@@ -5042,7 +5043,8 @@ public class MainActivity extends Activity {
         }
         if (qs.isEmpty()) { Toast.makeText(this, "Esta actividad no tiene contactos", Toast.LENGTH_SHORT).show(); return; }
         String nombre = radioclub.nombreActividad(actUuid).replaceAll("[^A-Za-z0-9 _-]", "").trim();
-        compartirAdi(qs, (nombre.isEmpty() ? "actividad" : nombre) + ".adi", radioclub.nombre() + " · " + radioclub.nombreActividad(actUuid), "Compartir la actividad");
+        elegirYExportar(qs, new ExportarMovil.Que(radioclub.nombreActividad(actUuid), nombre.isEmpty() ? "actividad" : nombre,
+                radioclub.nombre() + " · " + radioclub.nombreActividad(actUuid), "Compartir la actividad", false, false));
     }
 
     // ------------------------------------------------------------------ diplomas del radioclub (solo generar)
@@ -5674,7 +5676,7 @@ public class MainActivity extends Activity {
         int act = prefs.getInt("actividad", 0);
         String nomAct = act > 0 ? db.nombreActividad(act) : null;
         opcionMas("Mis actividades", nomAct == null ? "Apuntando en el LOG principal" : "En uso: " + nomAct, () -> mostrar("ACTIVIDADES"));
-        opcionMas("Exportar ADI (todo el LOG)", "Compartir por WhatsApp, correo o Drive", this::exportarAdi);
+        opcionMas("Exportar contactos (ADI)", "Todos, por días o los que marques · WhatsApp, correo o Drive", this::exportarAdi);
 
         contenido.addView(rotulo("AJUSTES"));
         opcionMas("Mi indicativo: " + (operador().isEmpty() ? "sin poner" : operador()), "Va como operador en cada contacto", () -> pedirIndicativo(false));
@@ -6106,45 +6108,13 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Cancelar", null).show();
     }
 
-    /** Exportar la actividad a ADI y compartirla, preguntando como el PC: toda la actividad o solo un operador. */
+    /** Exportar la actividad a ADI y compartirla: toda, por días, solo un operador o los contactos que se marquen (0.50). */
     private void exportarActividad(Db.Actividad a) {
         List<Db.Qso> todos = new ArrayList<>();
         for (Db.Qso q : db.buscarLog("TODOS", "ACT", "", a.numeral, "", 1_000_000)) if (q.actividadNumeral == a.numeral) todos.add(q);
         if (todos.isEmpty()) { Toast.makeText(this, "Esta actividad no tiene contactos", Toast.LENGTH_SHORT).show(); return; }
-        java.util.TreeSet<String> ops = new java.util.TreeSet<>();
-        for (Db.Qso q : todos) if (q.operador != null && !q.operador.isEmpty()) ops.add(q.operador);
-        android.widget.RadioGroup g = new android.widget.RadioGroup(this);
-        android.widget.RadioButton rTodo = new android.widget.RadioButton(this), rOp = new android.widget.RadioButton(this);
-        rTodo.setText("Actividad completa (todos los contactos)");
-        rOp.setText("Solo los contactos de un operador:");
-        rTodo.setId(View.generateViewId());
-        rOp.setId(View.generateViewId());
-        g.addView(rTodo);
-        g.addView(rOp);
-        rTodo.setChecked(true);
-        android.widget.Spinner sp = new android.widget.Spinner(this);
-        List<String> lista = new ArrayList<>(ops);
-        if (lista.isEmpty()) lista.add(operador());
-        sp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lista));
-        int mio = lista.indexOf(operador());
-        if (mio >= 0) sp.setSelection(mio);
-        sp.setEnabled(false);
-        g.setOnCheckedChangeListener((gr, id) -> sp.setEnabled(id == rOp.getId()));
-        new AlertDialog.Builder(this).setTitle("Exportar actividad").setView(caja(g, sp))
-                .setPositiveButton("Exportar", (d, w) -> {
-                    List<Db.Qso> qs = todos;
-                    String op = null;
-                    if (rOp.isChecked() && sp.getSelectedItem() != null) {
-                        op = sp.getSelectedItem().toString();
-                        qs = new ArrayList<>();
-                        for (Db.Qso q : todos) if (op.equalsIgnoreCase(q.operador)) qs.add(q);
-                    }
-                    if (qs.isEmpty()) { Toast.makeText(this, "No hay contactos de " + op + " en esta actividad", Toast.LENGTH_SHORT).show(); return; }
-                    String base = a.nombre.replaceAll("[^A-Za-z0-9]+", "_") + (op == null ? "" : "_" + op.replaceAll("[^A-Za-z0-9]+", "_"));
-                    compartirAdi(qs, "actividad_" + base + "_" + ahoraUtc("yyyyMMdd_HHmm") + ".adi",
-                            "Actividad " + a.nombre + (op == null ? "" : " · " + op) + " (" + qs.size() + " contactos)", "Enviar la actividad (ADI)");
-                })
-                .setNegativeButton("Cancelar", null).show();
+        elegirYExportar(todos, new ExportarMovil.Que("Actividad " + a.nombre, "actividad_" + a.nombre.replaceAll("[^A-Za-z0-9]+", "_"),
+                "Actividad " + a.nombre, "Enviar la actividad (ADI)", true, true));
     }
 
     // ------------------------------------------------------------------ cuentas, ajustes y exportar
@@ -6276,11 +6246,26 @@ public class MainActivity extends Activity {
     private void exportarAdi() {
         List<Db.Qso> qs = db.todos();
         if (qs.isEmpty()) { Toast.makeText(this, "No hay contactos que exportar", Toast.LENGTH_SHORT).show(); return; }
-        compartirAdi(qs, "bitacora26_movil_" + ahoraUtc("yyyyMMdd_HHmm") + ".adi", "LOG Bitácora 26 móvil (" + qs.size() + " contactos)", "Enviar el LOG (ADI)");
+        elegirYExportar(qs, new ExportarMovil.Que("Mi LOG", "bitacora26_movil", "LOG Bitácora 26 móvil", "Enviar el LOG (ADI)", true, true));
     }
 
+    // 0.50 (Javier, 25-dic-2026): exportar por días o marcando los contactos, como en el PC
+    private ExportarMovil exportando;
+
+    private void elegirYExportar(List<Db.Qso> qs, ExportarMovil.Que que) {
+        if (exportando != null) return;
+        SeleccionExportar<Db.Qso> s = new SeleccionExportar<>(prefs.getBoolean("verLocal", false) ? TimeZone.getDefault() : null);
+        for (Db.Qso q : qs) s.anadir(q, q.fecha, q.hora, q.indicativo, q.banda, q.modo, q.nombre, q.qth, q.operador);
+        exportando = new ExportarMovil(this, new ExportarMovil.Estado(que, s));
+    }
+
+    void exportacionCerrada(ExportarMovil x) { if (exportando == x) exportando = null; }
+
+    /** Al girar el móvil, Android vuelve a hacer la pantalla: lo que se había marcado para exportar no se pierde. */
+    @SuppressWarnings("deprecation") @Override public Object onRetainNonConfigurationInstance() { return exportando == null ? null : exportando.estado(); }
+
     /** Hace el ADI y abre la ventana de Android para compartirlo (WhatsApp, correo, Drive...). */
-    private void compartirAdi(List<Db.Qso> qs, String archivo, String asunto, String tituloVentana) {
+    void compartirAdi(List<Db.Qso> qs, String archivo, String asunto, String tituloVentana) {
         try {
             File dir = new File(getCacheDir(), "exportar");
             dir.mkdirs();
