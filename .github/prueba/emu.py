@@ -53,7 +53,8 @@ def atras(): sh('input keyevent 4'); time.sleep(0.7)
 def baja():
     w, h = tam(); sh(f'input swipe {w//2} {int(h*.75)} {w//2} {int(h*.35)} 300'); time.sleep(0.6)
 def sube():
-    w, h = tam(); sh(f'input swipe {w//2} {int(h*.35)} {w//2} {int(h*.85)} 200'); time.sleep(0.6)
+    w, h = tam()
+    if boton_exportar_rapido(): sh(f'input swipe {w//2} {int(h*.35)} {w//2} {int(h*.85)} 200'); time.sleep(0.6)
 def tam():
     m = re.findall(r'(\d+)x(\d+)', sh('wm size')); w, h = map(int, m[-1])
     return (h, w) if 'land' in sh("dumpsys window displays | grep -o 'land\\|port' | head -1") else (w, h)
@@ -80,9 +81,15 @@ def contactos(n=None):
     return l
 def pon_datos(l, **mas):
     sh(f'am force-stop {PK}')
-    if '.db' not in sh(f'ls {D}/databases'):
-        sh(f'am start -n {PK}/.MainActivity'); time.sleep(8); sh(f'am force-stop {PK}')
-    adb('pull', f'{D}/databases/bitacora26_movil.db', 'x.db'); c = sqlite3.connect('x.db'); c.execute('DELETE FROM qsos'); c.execute('DELETE FROM actividades')
+    c = None
+    for _ in range(6):      # lo último que ha escrito Android puede estar aún en el archivo «-wal»: se traen los tres
+        for x in ('', '-wal', '-shm', '-journal'):
+            if os.path.exists('x.db' + x): os.remove('x.db' + x)
+        for x in ('', '-wal', '-shm'): adb('pull', f'{D}/databases/bitacora26_movil.db{x}', f'x.db{x}')
+        try: c = sqlite3.connect('x.db'); c.execute('DELETE FROM qsos'); c.execute('DELETE FROM actividades'); c.commit(); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); break
+        except sqlite3.Error: c = None
+        sh(f'am start -n {PK}/.MainActivity'); time.sleep(8); sh(f'am force-stop {PK}'); time.sleep(1)
+    if c is None: raise RuntimeError('la app no ha hecho su base de datos')
     c.execute("INSERT INTO actividades (numeral,nombre,uuid,creado,datos) VALUES (1,'NAVIDAD ÑU 1','a1',1,'')")
     for q in l: c.execute(f"INSERT INTO qsos ({','.join(q)}) VALUES ({','.join('?'*len(q))})", list(q.values()))
     c.commit(); c.execute('PRAGMA journal_mode=DELETE'); c.close()
@@ -92,7 +99,7 @@ def pon_datos(l, **mas):
     open('p.xml', 'w').write(x); sh(f'mkdir -p {D}/shared_prefs'); adb('push', 'p.xml', f'{D}/shared_prefs/bitacora26.xml')
     sh(f'chown -R {u}:{u} {D}/databases {D}/shared_prefs; chmod 771 {D}/databases {D}/shared_prefs; chmod 660 {D}/databases/* {D}/shared_prefs/*; restorecon -R {D}'); sh(f'rm -rf {D}/cache/exportar')
 def abre():
-    sh(f'am start -n {PK}/.MainActivity')
+    sh('cmd statusbar collapse'); sh(f'am start -n {PK}/.MainActivity')
     if not ok('la app se abre', espera('Más', 25) is not None): dice('CIERRE:\n' + '\n'.join(x[-260:] for x in sh('logcat -d -b crash').split('\n')[:45])); dice(sh(f'dumpsys activity activities | grep -i resumed | head -3'))
     for _ in range(3):
         n = busca(lambda n: n.t in ('No permitir', "Don't allow", 'Don’t allow', 'Ahora no'))
@@ -190,7 +197,12 @@ sh('setprop persist.sys.locale es-ES; setprop ctl.restart zygote'); time.sleep(1
 for _ in range(60):
     if sh('getprop sys.boot_completed').strip() == '1' and 'package' in sh('service check package'): break
     time.sleep(2)
-time.sleep(12); adb('root'); time.sleep(2); adb('wait-for-device'); sh('input keyevent 82; wm dismiss-keyguard'); dice(sh('getprop ro.build.version.release; getprop persist.sys.locale; wm size; wm density'))
+time.sleep(12); adb('root'); time.sleep(2); adb('wait-for-device')
+for _ in range(10):      # sin conexión de verdad: nada puede llegar al servidor de Bitácora 26
+    sh('cmd connectivity airplane-mode enable; svc wifi disable; svc data disable'); time.sleep(3)
+    if '1 received' not in sh('ping -c 1 -W 2 10.0.2.2') and '1 received' not in sh('ping -c 1 -W 2 8.8.8.8') and 'inet ' not in sh('ip -4 addr show wlan0'): break
+else: dice('sigue habiendo conexión: no se prueba'); sys.exit(1)
+dice('sin conexión'); sh('input keyevent 82; wm dismiss-keyguard'); dice(sh('getprop ro.build.version.release; getprop persist.sys.locale; wm size; wm density'))
 nuevo = [x for x in sys.argv[1:] if x.endswith('.apk')]
 dice(adb('install', '-r', '-g', nuevo[0], t=300)); prueba('como la 0.49', como_la_049); adb('uninstall', PK); sh('logcat -c')
 dice(adb('install', '-r', '-g', nuevo[1], t=300))
