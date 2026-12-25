@@ -35,7 +35,7 @@ jobs:
           sdkmanager --install "platform-tools" "emulator" "system-images;android-34;default;x86_64" < /dev/null | tail -3
           echo no | avdmanager create avd -n prueba -k "system-images;android-34;default;x86_64" --force
           printf 'hw.lcd.width=1080\nhw.lcd.height=2340\nhw.lcd.density=420\nhw.ramSize=3072\nhw.keyboard=no\ndisk.dataPartition.size=4G\n' >> ~/.android/avd/prueba.avd/config.ini
-          nohup emulator -avd prueba -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > emulador.log 2>&1 &
+          nohup emulator -avd prueba -no-window -no-audio -no-boot-anim -no-snapshot -dns-server 192.0.2.1 -gpu swiftshader_indirect -accel on > emulador.log 2>&1 &
           timeout 300 adb wait-for-device
           for i in $(seq 1 150); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
           adb shell getprop sys.boot_completed

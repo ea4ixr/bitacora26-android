@@ -200,7 +200,8 @@ for _ in range(60):
 time.sleep(12); adb('root'); time.sleep(2); adb('wait-for-device')
 for _ in range(10):      # sin conexión de verdad: nada puede llegar al servidor de Bitácora 26
     sh('cmd connectivity airplane-mode enable; svc wifi disable; svc data disable'); time.sleep(3)
-    if '1 received' not in sh('ping -c 1 -W 2 10.0.2.2') and '1 received' not in sh('ping -c 1 -W 2 8.8.8.8') and 'inet ' not in sh('ip -4 addr show wlan0'): break
+    red = sh('ping -c 1 -W 2 bitacora26.es'); dice('red:', red.strip()[:100], '·', sh('dumpsys connectivity | grep -i "default network" | head -2').strip()[:120])
+    if 'unknown host' in red: break      # el Android virtual no tiene ni los nombres de internet (-dns-server)
 else: dice('sigue habiendo conexión: no se prueba'); sys.exit(1)
 dice('sin conexión'); sh('input keyevent 82; wm dismiss-keyguard'); dice(sh('getprop ro.build.version.release; getprop persist.sys.locale; wm size; wm density'))
 nuevo = [x for x in sys.argv[1:] if x.endswith('.apk')]
