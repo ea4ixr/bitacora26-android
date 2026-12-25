@@ -69,7 +69,7 @@ final class ExportarMovil {
     private final EditText buscar;
     private final TextView borrar, cuenta, nota, nada;
     private final Button bDias, bBandas, bOperador, bDesde, bHasta, bSoloEstos, bExportar;
-    private final LinearLayout entre, buscando;
+    private final LinearLayout elegir, entre, buscando;
 
     ExportarMovil(MainActivity m, Estado e) {
         this.m = m;
@@ -114,7 +114,7 @@ final class ExportarMovil {
         todo.addView(fb, pb);
 
         // En medio, la lista. Lo de elegir días, bandas y operador va encima de los contactos y se desliza con ellos
-        LinearLayout elegir = new LinearLayout(m);
+        elegir = new LinearLayout(m);
         elegir.setOrientation(LinearLayout.VERTICAL);
         elegir.setPadding(m.dp(16), 0, m.dp(16), m.dp(8));
         bDias = boton();
@@ -125,20 +125,25 @@ final class ExportarMovil {
         bHasta = boton();
         bDesde.setOnClickListener(v -> elegirFecha(true));
         bHasta.setOnClickListener(v -> elegirFecha(false));
-        entre.addView(m.texto("Del  ", 15, MainActivity.TEXTO, false));
+        for (Button b : new Button[]{bDesde, bHasta}) { b.setGravity(Gravity.CENTER); b.setPadding(m.dp(4), 0, m.dp(4), 0); }   // que la fecha quepa entera con letra grande
+        entre.addView(m.texto("Del ", 15, MainActivity.TEXTO, false));
         entre.addView(bDesde, new LinearLayout.LayoutParams(0, -2, 1));
-        entre.addView(m.texto("  al  ", 15, MainActivity.TEXTO, false));
+        entre.addView(m.texto(" al ", 15, MainActivity.TEXTO, false));
         entre.addView(bHasta, new LinearLayout.LayoutParams(0, -2, 1));
         elegir.addView(entre, m.separado(8));
+        // Las bandas y el operador, uno al lado del otro; en un móvil estrecho o con la letra grande, uno debajo del otro (no cabían)
+        android.util.DisplayMetrics dm = m.getResources().getDisplayMetrics();
+        boolean estrecho = dm.widthPixels / dm.scaledDensity < 380;
         LinearLayout dos = fila();
+        if (estrecho) dos.setOrientation(LinearLayout.VERTICAL);
         bBandas = boton();
         bBandas.setOnClickListener(v -> elegirBandas());
-        dos.addView(bBandas, new LinearLayout.LayoutParams(0, -2, 1));
+        dos.addView(bBandas, estrecho ? m.separado(0) : new LinearLayout.LayoutParams(0, -2, 1));
         bOperador = boton();
         if (sel.operadores().size() > 1) {      // con un solo operador no hay nada que elegir
             bOperador.setOnClickListener(v -> elegirOperador());
-            LinearLayout.LayoutParams po = new LinearLayout.LayoutParams(0, -2, 1);
-            po.leftMargin = m.dp(8);
+            LinearLayout.LayoutParams po = estrecho ? m.separado(8) : new LinearLayout.LayoutParams(0, -2, 1);
+            if (!estrecho) po.leftMargin = m.dp(8);
             dos.addView(bOperador, po);
         }
         elegir.addView(dos, m.separado(8));
@@ -190,7 +195,7 @@ final class ExportarMovil {
         buscar.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) { Estado est = ExportarMovil.this.e; est.buscado = s.toString(); sel.buscar(est.buscado); pintar(); }
+            @Override public void afterTextChanged(Editable s) { Estado est = ExportarMovil.this.e; est.buscado = s.toString(); sel.buscar(est.buscado); pintar(); verLoBuscado(); }
         });
         sel.buscar(e.buscado);
 
@@ -213,6 +218,15 @@ final class ExportarMovil {
     }
 
     void cerrar() { try { d.dismiss(); } catch (Exception ignored) { } }
+
+    /** Al buscar, con el teclado delante queda poco sitio: se baja hasta lo encontrado. Al borrarlo, se vuelve arriba. */
+    private void verLoBuscado() {
+        lista.post(() -> {
+            if (!sel.buscando()) lista.setSelectionFromTop(0, 0);
+            else if (lineas.filas.isEmpty()) lista.setSelectionFromTop(0, Math.min(0, lista.getHeight() - elegir.getHeight()));
+            else lista.setSelectionFromTop(1, Math.min(buscando.getHeight() + m.dp(10), lista.getHeight() / 2));
+        });
+    }
 
     // ------------------------------------------------------------------ elegir
 

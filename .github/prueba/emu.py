@@ -169,7 +169,7 @@ def girar():
     antes = cuantos(); sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1'); time.sleep(4); foto('19_girado'); ok('al girar no se pierde lo marcado: ' + cuantos(), cuantos() == antes and busca('LUGO') is not None)
     sh('settings put system user_rotation 0'); time.sleep(4); ok('y al volver tampoco: ' + cuantos(), cuantos() == antes); toca(lambda n: n.d == 'Borrar lo que se busca', q='✕'); ok('borrar lo buscado', cuantos() == antes); toca(lambda n: n.d == 'Volver', q='‹'); ok('se cierra', espera('Más') is not None and not boton_exportar_rapido())
 def desde_mi_log():
-    toca('Mi LOG'); time.sleep(1); foto('20_mi_log'); m = busca('⋮'); toca(m) if m else ok('no está ⋮', False); time.sleep(0.5); foto('21_menu'); toca(con('Exportar contactos')); ok('desde Mi LOG', espera('Exportar contactos') is not None and cuantos() == f'Exportar {len(TODOS)} contactos'); atras(); ok('atrás la cierra', not boton_exportar_rapido())
+    toca('Mi LOG'); time.sleep(1); foto('20_mi_log'); m = busca(lambda n: n.t.strip() == '⋮'); toca(m) if m else ok('no está ⋮', False); time.sleep(0.5); foto('21_menu'); toca(con('Exportar contactos'), q='Exportar contactos'); ok('desde Mi LOG', espera('Exportar contactos') is not None and cuantos() == f'Exportar {len(TODOS)} contactos'); atras(); ok('atrás la cierra', not boton_exportar_rapido())
 def actividad():
     toca('Más'); toca(con('Mis actividades')); toca(con('NAVIDAD')); toca('Exportar ADI y compartir'); time.sleep(1); foto('22_actividad'); ok('actividad: ' + cuantos(), cuantos() == 'Exportar 30 contactos')
     n, t = exporta('23_act'); ok('nombre: ' + n, re.fullmatch(r'actividad_NAVIDAD_U_1_\d{8}_\d{4}\.adi', n)); ok('igual que la 0.49, letra por letra', igual(t, viejo['act']))
@@ -215,7 +215,7 @@ try:      # unas cuantas fotos, pequeñas, en el registro (desde fuera no se pue
     from PIL import Image
     import base64, io
     for n in sorted(os.listdir(OUT)):
-        if not n.endswith('.png') or not (n.startswith('MAL') or n[:2] in ('01', '05', '08', '10', '14', '16', '19', '22', '26', '27', '28', '29', '30')): continue
+        if not n.endswith('.png') or not (n.startswith('MAL') or n[:2] in ('01', '16', '17', '19', '20', '21', '26', '27', '28')): continue
         i = Image.open(f'{OUT}/{n}').convert('RGB'); i.thumbnail((430, 930)); s = io.BytesIO(); i.save(s, 'JPEG', quality=62); x = base64.b64encode(s.getvalue()).decode()
         for k in range(0, len(x), 6000): dice(f'F|{n}|{k//6000}|{x[k:k+6000]}')
 except Exception as e: dice('sin fotos:', e)
