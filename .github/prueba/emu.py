@@ -92,7 +92,8 @@ def pon_datos(l, **mas):
     open('p.xml', 'w').write(x); sh(f'mkdir -p {D}/shared_prefs'); adb('push', 'p.xml', f'{D}/shared_prefs/bitacora26.xml')
     sh(f'chown -R {u}:{u} {D}/databases {D}/shared_prefs; chmod 771 {D}/databases {D}/shared_prefs; chmod 660 {D}/databases/* {D}/shared_prefs/*; restorecon -R {D}'); sh(f'rm -rf {D}/cache/exportar')
 def abre():
-    sh(f'am start -n {PK}/.MainActivity'); ok('la app se abre', espera('Más', 25) is not None)
+    sh(f'am start -n {PK}/.MainActivity')
+    if not ok('la app se abre', espera('Más', 25) is not None): dice('CIERRE:\n' + '\n'.join(x[-260:] for x in sh('logcat -d -b crash').split('\n')[:45])); dice(sh(f'dumpsys activity activities | grep -i resumed | head -3'))
     for _ in range(3):
         n = busca(lambda n: n.t in ('No permitir', "Don't allow", 'Don’t allow', 'Ahora no'))
         if n: toca(n)
@@ -196,4 +197,13 @@ dice(adb('install', '-r', '-g', nuevo[1], t=300))
 for n, fn in (('todo igual', todo_igual), ('por días', por_dias), ('los que yo marque', los_que_marque), ('entre fechas', entre_fechas), ('bandas', bandas), ('buscar', buscar), ('girar', girar), ('desde Mi LOG', desde_mi_log), ('actividad', actividad), ('pantallas', pantallas), ('hora local', hora_local), ('muchos', muchos)): prueba(n, fn)
 g = sh('logcat -d', t=200); open(f'{OUT}/logcat.txt', 'w').write('\n'.join(x for x in g.split('\n') if PK in x or 'AndroidRuntime' in x or 'WindowLeaked' in x or 'ANR' in x)[-400000:])
 ok('ningún cierre de la app', 'FATAL EXCEPTION' not in g); ok('ni parada', f'ANR in {PK}' not in g); dice('   ventanas sin cerrar:', g.count('WindowLeaked'))
-dice(f'   {bien} BIEN, {mal} MAL'); dice('FIN')
+dice(f'   {bien} BIEN, {mal} MAL')
+try:      # unas cuantas fotos, pequeñas, en el registro (desde fuera no se pueden bajar de otra forma)
+    from PIL import Image
+    import base64, io
+    for n in sorted(os.listdir(OUT)):
+        if not n.endswith('.png') or not (n.startswith('MAL') or n[:2] in ('01', '05', '08', '10', '14', '16', '19', '22', '26', '27', '28', '29', '30')): continue
+        i = Image.open(f'{OUT}/{n}').convert('RGB'); i.thumbnail((430, 930)); s = io.BytesIO(); i.save(s, 'JPEG', quality=62); x = base64.b64encode(s.getvalue()).decode()
+        for k in range(0, len(x), 6000): dice(f'F|{n}|{k//6000}|{x[k:k+6000]}')
+except Exception as e: dice('sin fotos:', e)
+dice('FIN')

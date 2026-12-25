@@ -42,6 +42,7 @@ jobs:
       - name: Pruebas
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 -m pip install --quiet --break-system-packages pillow || true
           python3 -u .github/prueba/emu.py viejo.apk app/build/outputs/apk/release/app-release.apk 2>&1 | tee resultado.txt
       - uses: actions/upload-artifact@v4
         if: always()
