@@ -291,6 +291,12 @@ final class CatMovil {
         return poner("Mode", RigDirecto.PM_DIG_U);
     }
 
+    /** 0.51, como el PC (2.53): en las Kenwood, el modo «datos» del cable es FSK, que solo vale para RTTY con su propio aparato. FT8 va por sonido, en USB. */
+    static boolean ft8EnUsb() { return modelo.startsWith("Kenwood"); }
+
+    /** El modo de la emisora para FT8 y FT4: datos, o USB en las Kenwood. */
+    static String ponerModoFt8() { return ft8EnUsb() ? ponerModo("USB") : ponerModoDatos(); }
+
     /**
      * 0.50, como el PC (2.50): a una frecuencia y en un modo («DATA» = el de FT8; null = sin tocar el modo). Al cambiar de modo, la FT-891
      * mueve la frecuencia lo que tenga puesto en PITCH (610 Hz: visto con la de Javier, 25-dic-2026). Por eso, después del modo, la frecuencia otra vez.
@@ -298,7 +304,7 @@ final class CatMovil {
     static String irA(long hz, String m) {
         String e = ponerFrecuencia(hz);
         if (e != null || m == null) return e;
-        if (m.equals("DATA")) ponerModoDatos(); else ponerModo(m);
+        if (m.equals("DATA")) ponerModoFt8(); else ponerModo(m);
         e = ponerFrecuencia(hz);
         if (m.equals("DATA")) FiltroFt8.abrir();      // 0.51
         return e;
@@ -307,8 +313,8 @@ final class CatMovil {
     /** 0.50: al modo de FT8 sin moverse de donde está. Si ya está en datos, como siempre. */
     static String aDatosSinMoverse() {
         int pm = modoPm();
-        long f = pm == RigDirecto.PM_DIG_U || pm == RigDirecto.PM_DIG_L ? 0 : frecuencia();
-        String e = ponerModoDatos();
+        long f = ft8EnUsb() ? pm == RigDirecto.PM_SSB_U ? 0 : frecuencia() : pm == RigDirecto.PM_DIG_U || pm == RigDirecto.PM_DIG_L ? 0 : frecuencia();
+        String e = ponerModoFt8();
         if (f > 0) FiltroFt8.abrir();      // 0.51: no estaba en datos
         return e != null || f <= 0 ? e : ponerFrecuencia(f);
     }
