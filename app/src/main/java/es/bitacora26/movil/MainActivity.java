@@ -1761,6 +1761,7 @@ public class MainActivity extends Activity {
             avance.setText("Conectando…");
             hiloCat.execute(() -> {
                 String error = CatMovil.conectar(this, modelo, puerto, vel, txt -> ui.post(() -> avance.setText(txt)));
+                if (error == null && digEscuchando() && "FTX".equals(prefs.getString("digTipo", "FTX"))) FiltroFt8.abrir();   // 0.51
                 ui.post(() -> {
                     if (error == null) {
                         // Se guarda la que ha contestado, para probarla primero la próxima vez
@@ -3098,6 +3099,7 @@ public class MainActivity extends Activity {
             digMotor.ponerOpciones(o);
             digMotor.ponerModo(modoDig());
             digMotor.arrancar(f);
+            if ("FTX".equals(prefs.getString("digTipo", "FTX"))) FiltroFt8.abrir();   // 0.51: el filtro de la FT-891, abierto
             FuenteAndroid.medidaYEmpezar();
             if (prefs.getBoolean("digOir", false)) try { AltavozMovil.encender(this); } catch (Exception x) { CatMovil.registro("Oír por el móvil: " + x.getMessage()); }
             int sesion = ++digSesion;

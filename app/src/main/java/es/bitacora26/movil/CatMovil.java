@@ -212,6 +212,7 @@ final class CatMovil {
 
     private static void respuesta(String r) {
         if (r.length() < 2) return;
+        FiltroFt8.llega(r);      // 0.51
         String p = r.substring(0, 2).toUpperCase(Locale.ROOT);
         if (diagnostico && (p.equals("RM") || p.equals("TX") || p.equals("EX") || p.equals("MD") || p.equals("PC") || p.startsWith("?")))
             registro("Emisora dice: " + r.trim());
@@ -298,7 +299,9 @@ final class CatMovil {
         String e = ponerFrecuencia(hz);
         if (e != null || m == null) return e;
         if (m.equals("DATA")) ponerModoDatos(); else ponerModo(m);
-        return ponerFrecuencia(hz);
+        e = ponerFrecuencia(hz);
+        if (m.equals("DATA")) FiltroFt8.abrir();      // 0.51
+        return e;
     }
 
     /** 0.50: al modo de FT8 sin moverse de donde está. Si ya está en datos, como siempre. */
@@ -306,6 +309,7 @@ final class CatMovil {
         int pm = modoPm();
         long f = pm == RigDirecto.PM_DIG_U || pm == RigDirecto.PM_DIG_L ? 0 : frecuencia();
         String e = ponerModoDatos();
+        if (f > 0) FiltroFt8.abrir();      // 0.51: no estaba en datos
         return e != null || f <= 0 ? e : ponerFrecuencia(f);
     }
 
