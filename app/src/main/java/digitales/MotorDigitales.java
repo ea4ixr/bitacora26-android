@@ -267,7 +267,7 @@ public final class MotorDigitales {
                         rap.profundidad = 1;
                         oyente.rapidos(inicio, mm, ft8.descodificar(audio, rap));
                     }
-                    List<DescodificadorFt8.Resultado> r = mm == GeneradorFtx.Modo.FT8 ? ft8.descodificar(audio, o) : ft4.descodificar(audio, o);
+                    List<DescodificadorFt8.Resultado> r = mm == GeneradorFtx.Modo.FT8 ? ft8.descodificar(audio, o, inicio) : ft4.descodificar(audio, o);
                     oyente.resultados(inicio, mm, r, System.currentTimeMillis() - t0);
                 } catch (Throwable e) {
                     oyente.estado("Error al descodificar: " + e);
@@ -294,7 +294,7 @@ public final class MotorDigitales {
         hiloDescodificar.submit(() -> {
             long t0 = System.currentTimeMillis();
             try {
-                List<DescodificadorFt8.Resultado> r = m == GeneradorFtx.Modo.FT8 ? ft8.descodificar(a, o) : ft4.descodificar(a, o);
+                List<DescodificadorFt8.Resultado> r = m == GeneradorFtx.Modo.FT8 ? ft8.descodificar(a, o, ini) : ft4.descodificar(a, o);
                 oyente.resultados(ini, m, r, System.currentTimeMillis() - t0);
             } catch (Throwable e) { oyente.estado("Error al descodificar: " + e); }
         });

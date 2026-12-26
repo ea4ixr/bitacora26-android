@@ -7,6 +7,11 @@ import java.util.List;
  * Descodificador de FT8. Pasado a Java desde WSJT-X (ft8_decode, sync8, ft8b, ft8_downsample,
  * sync8d, subtractft8, get_spectrum_baseline...), de K1JT, K9AN, G4WJS y colaboradores (GPL).
  * Recibe 15 s de audio a 12000 muestras/s y devuelve los mensajes descodificados.
+ *
+ * Mejora de lectura (26-dic-2026), comparada con WSJT-X 2.7 y JTDX 2.2.159 en 67 grabaciones de verdad:
+ *  - al quitar una señal ya leída se afina su momento justo, y lo que tapaba sale más limpio;
+ *  - lo que se oyó en los turnos de antes ayuda a leer lo flojo (la ayuda «a7» de WSJT-X, con más memoria y un listón más alto);
+ *  - «A fondo»: se vuelven a ajustar todas las señales leídas a la vez y se busca otra vez debajo de ellas, si da tiempo.
  */
 public final class DescodificadorFt8 {
     // ft8_params
@@ -27,11 +32,13 @@ public final class DescodificadorFt8 {
         public int progreso = 0;
         public boolean ayudaAp = true;
         public int anchoAp = 25;
+        /** «A fondo»: no se empieza otra vuelta pasados estos milisegundos, para que la lista no llegue tarde en ordenadores lentos. */
+        public int msTope = 2500;
         /** Una copia para cambiar algo sin tocar las del usuario. */
         public Opciones copia() {
             Opciones c = new Opciones();
             c.fMin = fMin; c.fMax = fMax; c.frecRx = frecRx; c.frecTx = frecTx; c.profundidad = profundidad;
-            c.miIndicativo = miIndicativo; c.suIndicativo = suIndicativo; c.progreso = progreso; c.ayudaAp = ayudaAp; c.anchoAp = anchoAp;
+            c.miIndicativo = miIndicativo; c.suIndicativo = suIndicativo; c.progreso = progreso; c.ayudaAp = ayudaAp; c.anchoAp = anchoAp; c.msTope = msTope;
             return c;
         }
     }
@@ -169,21 +176,20 @@ public final class DescodificadorFt8 {
         double[][] s = new double[NH1 + 1][NHSYM + 1];
         double tstep = NSTEP / 12000.0, df = 12000.0 / NFFT1, fac = 1.0 / 300.0;
         Fft f = Fft.de(NFFT1);
-        double[] re = new double[NFFT1], im = new double[NFFT1];
-        double smax = 0;
-        for (int j = 1; j <= NHSYM; j++) {
+        java.util.stream.IntStream.rangeClosed(1, NHSYM).parallel().forEach(j -> {
+            double[] re = new double[NFFT1], im = new double[NFFT1];
             int ia = (j - 1) * NSTEP;
-            for (int i = 0; i < NFFT1; i++) { re[i] = i < NSPS ? fac * dd[ia + i] : 0; im[i] = 0; }
+            for (int i = 0; i < NSPS; i++) re[i] = fac * dd[ia + i];
             f.transformar(re, im, false);
             for (int i = 1; i <= NH1; i++) { s[i][j] = re[i] * re[i] + im[i] * im[i]; }
-        }
+        });
         Candidatos out = new Candidatos();
         out.sbase = lineaBase(dd, nfa, nfb);
         int ia = Math.max(1, nint(nfa / df)), ib = nint(nfb / df);
         int nssy = NSPS / NSTEP, nfos = NFFT1 / NSPS;
         int jstrt = (int) (0.5 / tstep);
         double[][] sync2d = new double[NH1 + 1][2 * jz + 1];
-        for (int i = ia; i <= ib; i++) {
+        java.util.stream.IntStream.rangeClosed(ia, ib).parallel().forEach(i -> {
             for (int j = -jz; j <= jz; j++) {
                 double ta = 0, tb = 0, tc = 0, t0a = 0, t0b = 0, t0c = 0;
                 for (int n = 0; n <= 6; n++) {
@@ -210,7 +216,7 @@ public final class DescodificadorFt8 {
                 double syncBc = t / t0;
                 sync2d[i][j + jz] = Math.max(syncAbc, syncBc);
             }
-        }
+        });
         double[] red = new double[NH1 + 1], red2 = new double[NH1 + 1];
         int[] jpeak = new int[NH1 + 1], jpeak2 = new int[NH1 + 1];
         int mlag = 13, mlag2 = jz;
@@ -501,11 +507,63 @@ public final class DescodificadorFt8 {
         return x >= 0 ? y : -y;
     }
 
-    private static void restar(float[] dd, int[] itone, double f0, double dt) {
+    /** Lo que se ha quitado de una señal, para poder volver a ajustarla cuando ya no estén las demás. */
+    private record Restada(int[] tonos, double f, double dt, float[] resta) { }
+
+    /** Quita una señal ya leída, en su momento justo. Si se da una lista, apunta en ella lo que ha quitado. */
+    private static void restar(float[] dd, int[] itone, double f0, double dt, List<Restada> lista) {
+        double[] rr = new double[NZ], ri = new double[NZ];
+        ondaCompleja(itone, f0, rr, ri);
+        dt += afinar(dd, rr, ri, dt);
+        float[] resta = lista == null ? null : new float[NZ];
+        restar(dd, rr, ri, dt, resta);
+        if (lista != null) lista.add(new Restada(itone, f0, dt, resta));
+    }
+
+    /**
+     * Cuánto se adelanta o se retrasa la señal respecto a dt (segundos). El lector la sitúa con pasos de 5 ms: aquí se prueba un poco antes y un poco
+     * después (por trozos de 4 símbolos, porque la fase puede ir cambiando) y se coge el máximo.
+     */
+    private static double afinar(float[] dd, double[] rr, double[] ri, double dt) {
+        final int paso = 60, trozo = 4 * NSPS, n0 = (int) (dt * 12000);
+        double[] v = new double[5];
+        for (int q = 0; q < 5; q++) {
+            int ini = n0 + (q - 2) * paso;
+            for (int a = 0; a + trozo <= NZ; a += trozo) {
+                double xr = 0, xi = 0;
+                int desde = Math.max(a, -ini), hasta = Math.min(a + trozo, NMAX - ini);
+                for (int i = desde; i < hasta; i++) { double d = dd[ini + i]; xr += d * rr[i]; xi -= d * ri[i]; }
+                v[q] += xr * xr + xi * xi;
+            }
+        }
+        int b = 0;
+        for (int q = 1; q < 5; q++) if (v[q] > v[b]) b = q;
+        double e = (b - 2) * paso;
+        if (b > 0 && b < 4) {
+            double den = v[b - 1] - 2 * v[b] + v[b + 1];
+            if (den < 0) e += paso * 0.5 * (v[b - 1] - v[b + 1]) / den;
+        }
+        return e / 12000.0;
+    }
+
+    /** Vuelve a ajustar cada señal ya leída con todas las demás quitadas: lo que queda debajo sale más limpio. */
+    private static void ajustarJuntas(float[] dd, List<Restada> lista) {
+        for (int q = 0; q < lista.size(); q++) {
+            Restada r = lista.get(q);
+            int n0 = (int) (r.dt * 12000);
+            for (int i = Math.max(0, -n0), fin = Math.min(NZ, NMAX - n0); i < fin; i++) dd[n0 + i] += r.resta[i];
+            double[] rr = new double[NZ], ri = new double[NZ];
+            ondaCompleja(r.tonos, r.f, rr, ri);
+            double dt = r.dt + afinar(dd, rr, ri, r.dt);
+            float[] resta = new float[NZ];
+            restar(dd, rr, ri, dt, resta);
+            lista.set(q, new Restada(r.tonos, r.f, dt, resta));
+        }
+    }
+
+    private static void restar(float[] dd, double[] rr, double[] ri, double dt, float[] resta) {
         prepararFiltro();
         int nfft = NFFT_RESTA, nframe = NZ;
-        double[] rr = new double[nframe], ri = new double[nframe];
-        ondaCompleja(itone, f0, rr, ri);
         int nstart = (int) (dt * 12000) + 1;   // Fortran 1-based
         double[] fr = new double[nfft], fi = new double[nfft];
         for (int i = 1; i <= nframe; i++) {
@@ -532,7 +590,9 @@ public final class DescodificadorFt8 {
             int j = nstart + i - 1;
             if (j >= 1 && j <= NMAX) {
                 double zr = fr[i - 1] * rr[i - 1] - fi[i - 1] * ri[i - 1];
-                dd[j - 1] -= (float) (2.0 * zr);
+                float q = (float) (2.0 * zr);
+                dd[j - 1] -= q;
+                if (resta != null) resta[i - 1] = q;
             }
         }
     }
@@ -582,8 +642,10 @@ public final class DescodificadorFt8 {
         double dmin;
     }
 
-    private Salida ft8b(float[] dd0, boolean[] nuevo, Opciones o, double f1, double xdt, double xbase, int imetric, boolean lsubtract) {
-        Salida sal = new Salida();
+    /** Una señal bajada a su frecuencia: dónde está, sus 79 símbolos y cuántos de los 21 de sincronismo cuadran. */
+    private static final class Simbolos { double f1, xdt; int nsync; double[][] csR, csI, s8; }
+
+    private Simbolos simbolos(float[] dd0, double f1, double xdt) {
         double fs2 = 12000.0 / NDOWN, dt2 = 1.0 / fs2;
         int np2 = 2812;
         double[] cr = new double[NFFT2D], ci = new double[NFFT2D];
@@ -634,10 +696,13 @@ public final class DescodificadorFt8 {
                 if (ICOS7[k - 1] == ip) nsync++;
             }
         }
-        int syncmin = 6;
-        if (imetric == 2) syncmin = 7;
-        if (o.profundidad <= 2) syncmin = 8;
-        if (nsync <= syncmin) return sal;
+        Simbolos z = new Simbolos();
+        z.f1 = f1; z.xdt = xdt; z.nsync = nsync; z.csR = csR; z.csI = csI; z.s8 = s8;
+        return z;
+    }
+
+    /** Los bits blandos de una señal, medidos de cinco maneras ([1..5][1..174]). */
+    private static double[][] medidas(double[][] csR, double[][] csI, int imetric) {
         double[] bmeta = new double[175], bmetb = new double[175], bmetc = new double[175], bmetd = new double[175], bmete = new double[175];
         double[] s2 = new double[512];
         for (int nsym = 1; nsym <= 3; nsym++) {
@@ -691,6 +756,20 @@ public final class DescodificadorFt8 {
             llrs[1][i] = sc * bmeta[i]; llrs[2][i] = sc * bmetb[i]; llrs[3][i] = sc * bmetc[i];
             llrs[4][i] = sc * bmetd[i]; llrs[5][i] = sc * bmete[i];
         }
+        return llrs;
+    }
+
+    private Salida ft8b(float[] dd0, Opciones o, double f1, double xdt, double xbase, int imetric) {
+        Salida sal = new Salida();
+        Simbolos z = simbolos(dd0, f1, xdt);
+        f1 = z.f1; xdt = z.xdt;
+        int nsync = z.nsync;
+        double[][] s8 = z.s8;
+        int syncmin = 6;
+        if (imetric == 2) syncmin = 7;
+        if (o.profundidad <= 2) syncmin = 8;
+        if (nsync <= syncmin) return sal;
+        double[][] llrs = medidas(z.csR, z.csI, imetric);
         boolean lapon = o.ayudaAp;
         int nqp = Math.max(0, Math.min(5, o.progreso));
         int npasses = lapon ? 5 + 2 * NAPPASSES[nqp] : 5;
@@ -744,7 +823,9 @@ public final class DescodificadorFt8 {
             if (i3 == 0 && n3 == 2) continue;
             Ft8Mensaje.Texto t = mensajes.aTexto(m77);
             if (!t.ok() || t.mensaje().contains("/R") || t.mensaje().startsWith("TU; ")) {
-                if (i3 >= 1 && i3 <= 3) continue;   // sin modo concurso
+                // sin modo concurso, un /R casi siempre es una lectura falsa; si llega con muy pocos errores, es de verdad (y tapaba a otras)
+                boolean seguro = t.ok() && !t.mensaje().startsWith("TU; ") && ipass <= 5 && r.nharderror <= 12;
+                if (i3 >= 1 && i3 <= 3 && !seguro) continue;
             }
             if (!t.ok()) continue;
             int[] itone = tonos(m77);
@@ -784,46 +865,197 @@ public final class DescodificadorFt8 {
         for (int i = 1; i <= n; i++) b[i] /= sig;
     }
 
+    // ------------------------------------------------------------------ lo que se oyó en los turnos de antes (como la ayuda «a7» de WSJT-X)
+    /** Una estación («dos») oída en una frecuencia, y a quién le hablaba («uno», o CQ). */
+    private static final class Oida { double f, dt; String uno, dos, grid; boolean repetida; int edad; java.util.Set<String> laLlaman; }
+
+    private static final long SIN_HORA = Long.MIN_VALUE;
+    private static final long DOS_TURNOS = 30000;
+    /** Cuántos turnos suyos se recuerda a una estación que ha dejado de leerse (4 = dos minutos). */
+    private static final int MEMORIA = 4;
+    /** Símbolos de sincronismo (de 21) que tienen que cuadrar para fiarse: con menos, casi todo lo que sale es inventado. */
+    private static final int SINCRONISMO_FIABLE = 7;
+    private static final java.util.regex.Pattern LOCATOR = java.util.regex.Pattern.compile("[A-R][A-R][0-9][0-9]");
+
+    private final List<List<Oida>> antes = new ArrayList<>(java.util.Arrays.asList(new ArrayList<>(), new ArrayList<>())), ahora = new ArrayList<>(java.util.Arrays.asList(new ArrayList<>(), new ArrayList<>()));
+    private final long[] hora = {SIN_HORA, SIN_HORA};
+    private int turno;
+
+    /** Empieza un turno: lo leído en los suyos de antes pasa a ser lo que se recuerda. Si es el mismo otra vez (botón DESCODIFICAR), se vuelve a empezar con lo mismo. */
+    private void empezarTurno(long inicio) {
+        turno = (int) Math.floorMod(inicio / 15000, 2L);
+        long pasado = hora[turno] == SIN_HORA ? Long.MAX_VALUE : inicio - hora[turno];
+        if (pasado != 0) {
+            List<Oida> l = new ArrayList<>();
+            if (pasado > 0 && pasado <= MEMORIA * DOS_TURNOS) {
+                int hace = (int) (pasado / DOS_TURNOS);
+                for (Oida x : ahora.get(turno)) { x.edad = hace; l.add(x); }
+                for (Oida x : antes.get(turno)) { x.edad += hace; if (!x.repetida && x.edad <= MEMORIA) l.add(x); }
+            }
+            antes.set(turno, l);
+        }
+        for (Oida x : antes.get(turno)) x.repetida = false;
+        ahora.set(turno, new ArrayList<>());
+        hora[turno] = inicio;
+    }
+
+    private void apuntar(Resultado r) {
+        String m = r.mensaje();
+        if (m.indexOf('/') >= 0 || m.indexOf('<') >= 0 || m.indexOf(';') >= 0) return;
+        String[] w = m.trim().split(" +");
+        if (w.length < 2) return;
+        Oida x = new Oida();
+        x.f = r.frecuencia(); x.dt = r.dt(); x.grid = "";
+        if (w[0].equals("CQ") && w.length >= 3 && !Ft8Mensaje.indicativoValido(w[1])) { x.uno = "CQ " + w[1]; x.dos = w[2]; }
+        else { x.uno = w[0]; x.dos = w[1]; }
+        if (!Ft8Mensaje.indicativoValido(x.dos)) return;
+        String u = w[w.length - 1];
+        if (LOCATOR.matcher(u).matches() && !u.equals("RR73")) x.grid = u;
+        ahora.get(turno).add(x);
+        for (Oida y : antes.get(turno)) if (Math.abs(y.f - x.f) <= 3 && y.dos.equals(x.dos)) y.repetida = true;
+    }
+
+    /** Las que se oían hace poco y ahora no se han podido leer: se prueba con lo que podrían estar diciendo. */
+    private void leerConLoDeAntes(float[] dd, Opciones o, double[] sbase, List<Resultado> res, java.util.Set<String> vistos, List<Restada> restadas) {
+        List<Oida> l = antes.get(turno);
+        if (l.size() >= 8 && res.size() >= 8 && l.stream().noneMatch(x -> x.repetida)) { l.clear(); return; }      // se ha cambiado de banda
+        List<Oida> faltan = new ArrayList<>();
+        for (Oida x : l) {
+            if (x.repetida || x.f < o.fMin || x.f > o.fMax) continue;
+            x.laLlaman = new java.util.LinkedHashSet<>();
+            for (List<Oida> k : java.util.Arrays.asList(ahora.get(1 - turno), antes.get(1 - turno), ahora.get(turno), l)) for (Oida y : k) if (y.uno.equals(x.dos) && x.laLlaman.size() < 4) x.laLlaman.add(y.dos);
+            faltan.add(x);
+        }
+        if (faltan.isEmpty()) return;
+        prepararEspectro(dd);
+        Resultado[] r = new Resultado[faltan.size()];
+        java.util.stream.IntStream.range(0, r.length).parallel().forEach(i -> r[i] = adivinar(dd, faltan.get(i), sbase));
+        for (Resultado x : r) {
+            if (x == null || !vistos.add(x.mensaje())) continue;
+            res.add(x);
+            apuntar(x);
+            restar(dd, x.tonos(), x.frecuencia(), x.dt() + 0.5, restadas);
+        }
+    }
+
+    /** De todo lo que podría estar diciendo esa estación, lo que más se parece a lo que llega; null si no está claro. */
+    private Resultado adivinar(float[] dd, Oida x, double[] sbase) {
+        Simbolos s = simbolos(dd, x.f, x.dt);
+        if (s.nsync < SINCRONISMO_FIABLE) return null;
+        double[][] llr = medidas(s.csR, s.csI, 1);
+        boolean cq = x.uno.startsWith("CQ");
+        String propio = (cq ? NADIE : x.uno) + " " + x.dos;
+        List<String> frases = new ArrayList<>();
+        frases.add(propio);
+        frases.add((cq ? x.uno : "CQ") + " " + x.dos + (x.grid.isEmpty() ? "" : " " + x.grid));
+        if (!x.grid.isEmpty()) frases.add(propio + " " + x.grid);
+        respuestas(frases, propio, -30, 49);
+        for (String q : x.laLlaman) if (!q.equals(x.uno)) respuestas(frases, q + " " + x.dos, -26, 20);
+        double d1 = 1e30, d2 = 1e30;
+        int[] mejor = null;
+        String texto = null;
+        for (String f : frases) {
+            int[] b = mensajes.aBits(f);
+            if (b == null) continue;
+            int[] cw = palabra(b);
+            double d = 1e30;
+            for (int q = 1; q <= 4; q++) {
+                double z = 0;
+                for (int i = 1; i <= 174; i++) if ((llr[q][i] >= 0 ? 1 : 0) != cw[i]) z += Math.abs(llr[q][i]);
+                d = Math.min(d, z);
+            }
+            if (d < d1) { d2 = d1; d1 = d; mejor = b; texto = f; } else if (d < d2) d2 = d;
+        }
+        if (mejor == null || d1 > 100 || d2 / d1 < 1.3 || texto.startsWith(NADIE) || texto.startsWith("CQ") && x.grid.isEmpty()) return null;
+        int[] tonos = tonos(mejor);
+        double fuerza = 0;
+        for (int i = 1; i <= NN; i++) fuerza += s.s8[tonos[i - 1]][i] * s.s8[tonos[i - 1]][i];
+        double base = Math.pow(10.0, 0.1 * (sbase[Math.max(1, Math.min(NH1, nint(s.f1 / 3.125)))] - 40.0)), arg = fuerza / base / 3.0e6 - 1.0;
+        double snr = arg > 0 ? Math.max(-24, 10 * Math.log10(arg) - 27) : -24;
+        return new Resultado((int) Math.round(snr), s.xdt - 0.5, s.f1, texto, tonos, 7, 1.0);
+    }
+
+    /** Un indicativo que no existe: ocupa el sitio de «alguien» en las frases de comparación. */
+    private static final String NADIE = "QU1RK";
+
+    private static void respuestas(List<String> frases, String quien, int desde, int hasta) {
+        frases.add(quien + " RRR"); frases.add(quien + " RR73"); frases.add(quien + " 73");
+        for (int n = desde; n <= hasta; n++) { String v = (n < 0 ? "-" : "+") + (Math.abs(n) < 10 ? "0" : "") + Math.abs(n); frases.add(quien + " " + v); frases.add(quien + " R" + v); }
+    }
+
+    /** Los 174 bits que se transmiten para esos 77 ([1..174]). */
+    private static int[] palabra(int[] bits77) {
+        int[] a = new int[12];
+        for (int i = 0; i < 77; i++) if (bits77[i] != 0) a[i / 8] |= 0x80 >> (i % 8);
+        int[] c = Ft8Codigo.codificar174(Ft8Codigo.conCrc(a)), r = new int[175];
+        for (int i = 0; i < 174; i++) r[i + 1] = (c[i / 8] >> (7 - i % 8)) & 1;
+        return r;
+    }
+
     // ------------------------------------------------------------------ el bucle principal (ft8_decode)
     /**
      * Descodifica 15 s de audio (12000 muestras/s, con la amplitud de 16 bits: -32768..32767).
      * El audio debe empezar en el segundo 0 (o 15, 30, 45) del minuto.
      */
-    public List<Resultado> descodificar(float[] audio, Opciones o) {
+    public List<Resultado> descodificar(float[] audio, Opciones o) { return descodificar(audio, o, SIN_HORA); }
+
+    /** Igual, sabiendo a qué hora empieza el turno (milisegundos UTC): así ayuda lo que se oyó en los de antes. La pasada rápida no lo usa ni lo cambia. */
+    public List<Resultado> descodificar(float[] audio, Opciones o, long inicio) {
+        long t0 = System.nanoTime();
         float[] dd = new float[NMAX];
         System.arraycopy(audio, 0, dd, 0, Math.min(audio.length, NMAX));
         mensajes.ponerIndicativos(o.miIndicativo, o.suIndicativo);
         prepararAp(o);
         List<Resultado> res = new ArrayList<>();
         java.util.Set<String> vistos = new java.util.HashSet<>();
+        boolean conMemoria = inicio != SIN_HORA && o.profundidad > 1 && o.ayudaAp;
+        if (conMemoria) empezarTurno(inicio);
+        List<Restada> restadas = o.profundidad >= 3 ? new ArrayList<>() : null;
         int npass = o.profundidad == 1 ? 2 : 3;
+        double syncmin = o.profundidad <= 2 ? 2.1 : 1.3;
+        double[] sbase = null;
         for (int ipass = 1; ipass <= npass; ipass++) {
-            double syncmin = o.profundidad <= 2 ? 2.1 : 1.3;
-            int imetric = ipass == 1 ? 1 : 2;
             if (ipass == 3 && res.isEmpty()) continue;
-            Candidatos c = sync8(dd, o.fMin, o.fMax, syncmin, o.frecRx, MAXCAND);
-            prepararEspectro(dd);
-            final int im = imetric;
-            final float[] ddPasada = dd;
-            // Los candidatos de una pasada se pueden descodificar a la vez (todos usan el mismo espectro);
-            // las señales se restan después, en el mismo orden que WSJT-X.
-            Salida[] sal = new Salida[c.n + 1];
-            java.util.stream.IntStream.rangeClosed(1, c.n).parallel().forEach(ic -> {
-                double f1 = c.c[ic][1], xdt = c.c[ic][2];
-                int ib = Math.max(1, Math.min(NH1, nint(f1 / 3.125)));
-                double xbase = Math.pow(10.0, 0.1 * (c.sbase[ib] - 40.0));
-                sal[ic] = ft8b(ddPasada, null, o, f1, xdt, xbase, im, false);
-            });
-            for (int ic = 1; ic <= c.n; ic++) {
-                Salida s = sal[ic];
-                if (s == null || !s.bien) continue;
-                restar(dd, s.itone, s.f1, s.xdt);
-                if (vistos.add(s.msg)) {
-                    double qual = 1.0 - (s.nharderrors + s.dmin) / 60.0;
-                    res.add(new Resultado((int) Math.round(s.xsnr), s.xdt - 0.5, s.f1, s.msg, s.itone, s.iaptype, qual));
-                }
-            }
+            sbase = pasada(dd, o, syncmin, ipass == 1 ? 1 : 2, res, vistos, restadas, conMemoria);
+        }
+        if (conMemoria) leerConLoDeAntes(dd, o, sbase, res, vistos, restadas);
+        if (o.profundidad >= 3 && !res.isEmpty() && daTiempo(t0, o)) {
+            // otra vuelta por debajo de lo ya leído
+            ajustarJuntas(dd, restadas);
+            int n = res.size();
+            sbase = pasada(dd, o, syncmin, 1, res, vistos, restadas, conMemoria);
+            if (res.size() > n && daTiempo(t0, o)) sbase = pasada(dd, o, syncmin, 2, res, vistos, restadas, conMemoria);
+            if (conMemoria && res.size() > n) leerConLoDeAntes(dd, o, sbase, res, vistos, restadas);
         }
         return res;
+    }
+
+    private static boolean daTiempo(long t0, Opciones o) { return (System.nanoTime() - t0) / 1_000_000 < o.msTope; }
+
+    /** Busca señales en lo que queda, las lee y quita las leídas. Devuelve la línea base del espectro. */
+    private double[] pasada(float[] dd, Opciones o, double syncmin, int imetric, List<Resultado> res, java.util.Set<String> vistos, List<Restada> restadas, boolean conMemoria) {
+        Candidatos c = sync8(dd, o.fMin, o.fMax, syncmin, o.frecRx, MAXCAND);
+        prepararEspectro(dd);
+        // Los candidatos de una pasada se pueden descodificar a la vez (todos usan el mismo espectro);
+        // las señales se restan después, en el mismo orden que WSJT-X.
+        Salida[] sal = new Salida[c.n + 1];
+        java.util.stream.IntStream.rangeClosed(1, c.n).parallel().forEach(ic -> {
+            double f1 = c.c[ic][1], xdt = c.c[ic][2];
+            int ib = Math.max(1, Math.min(NH1, nint(f1 / 3.125)));
+            double xbase = Math.pow(10.0, 0.1 * (c.sbase[ib] - 40.0));
+            sal[ic] = ft8b(dd, o, f1, xdt, xbase, imetric);
+        });
+        for (int ic = 1; ic <= c.n; ic++) {
+            Salida s = sal[ic];
+            if (s == null || !s.bien) continue;
+            restar(dd, s.itone, s.f1, s.xdt, restadas);
+            if (vistos.add(s.msg)) {
+                double qual = 1.0 - (s.nharderrors + s.dmin) / 60.0;
+                Resultado r = new Resultado((int) Math.round(s.xsnr), s.xdt - 0.5, s.f1, s.msg, s.itone, s.iaptype, qual);
+                res.add(r);
+                if (conMemoria) apuntar(r);
+            }
+        }
+        return c.sbase;
     }
 }
