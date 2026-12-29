@@ -253,13 +253,16 @@ final class QsoMovil {
         rstEnviado = dx.isEmpty() ? "" : inf;
         if (dx.isEmpty()) for (int i = 0; i < 5; i++) txMsg[i] = "";
         else {
-            txMsg[0] = dx + " " + mio + (grid.isEmpty() ? "" : " " + grid);
-            txMsg[1] = dx + " " + mio + " " + inf;
-            txMsg[2] = dx + " " + mio + " R" + inf;
-            txMsg[3] = dx + " " + mio + " RR73";
-            txMsg[4] = dx + " " + mio + " 73";
+            // 0.52, como el PC (2.58): los indicativos con barra o especiales van en claro o entre < >, según lo que lleve el mensaje
+            boolean normal = Ft8Mensaje.esNormal(mio) && (Ft8Mensaje.esNormal(dx) || !mio.contains("/"));      // si el raro es el mío, la primera llamada va sin locator: si no, no sabrían quién llama
+            String con = Ft8Mensaje.pareja(dx, mio, true), sin = Ft8Mensaje.pareja(dx, mio, false);
+            txMsg[0] = normal ? con + (grid.isEmpty() ? "" : " " + grid) : sin;
+            txMsg[1] = con + " " + inf;
+            txMsg[2] = con + " R" + inf;
+            txMsg[3] = sin + " RR73";
+            txMsg[4] = sin + " 73";
         }
-        txMsg[5] = "CQ " + mio + (grid.isEmpty() ? "" : " " + grid);
+        txMsg[5] = "CQ " + mio + (grid.isEmpty() || !Ft8Mensaje.esNormal(mio) ? "" : " " + grid);
         sel = dx.isEmpty() ? 5 : 0;
     }
 
@@ -339,7 +342,23 @@ final class QsoMovil {
     /** 0.52: se llama otra vez a la del contacto de antes, en la misma banda, y aún no ha contestado: si llega un RR73 o un 73 suyo, todavía es el final del de antes. */
     private static boolean trasOtroIgual;
 
-    private static void nuevoContacto() { trasOtroIgual = false; qsoInicio = 0; rstRecibido = ""; qsoGuardado = false; cqSeguidos = 0; envie73 = false; }
+    private static void nuevoContacto() { trasOtroIgual = false; qsoInicio = 0; rstRecibido = ""; qsoGuardado = false; cqSeguidos = 0; envie73 = false; finRepes = 0; finHasta = 0; }
+
+    /*
+     * 0.52, como el PC (2.63; Javier, 29-dic-2026: «lo tiene que mandar automático, no quiero tener que pulsar activar tx para enviar el 73»): si el
+     * contacto ya ha terminado y la otra estación repite, es que no me ha oído. Se le repite solo, tres veces como mucho, y solo si no se ha tocado
+     * nada y la emisora sigue en la misma frecuencia.
+     */
+    static final int FIN_REPETIR = 3;
+    private static int finRepes;
+    private static long finHasta, finAccion, finDial;
+
+    private static boolean repetirElFinal() {
+        if (System.currentTimeMillis() > finHasta || finRepes >= FIN_REPETIR || ultimaAccion != finAccion || CatMovil.frecuencia() != finDial || motivoNoTransmitir() != null) return false;
+        finRepes++;
+        txActivo = true;
+        return true;
+    }
     /** 0.40: ya he enviado mi 73 en este contacto. */
     static volatile boolean envie73 = false;
 
@@ -429,6 +448,7 @@ final class QsoMovil {
     /** PARAR: corta ya. */
     static synchronized void parar(String motivo) {
         txActivo = false;
+        finHasta = 0;      // 0.52: parado a propósito: ya no se le repite nada a nadie
         emisor().parar();
         if (motivo != null) estado = motivo;
     }
@@ -544,6 +564,10 @@ final class QsoMovil {
             if (!auto) continue;
             int paso = pasoSiguiente(msg);
             primerTurno = !esPrimerTurno(inicio, m);
+            // 0.52: ya está en Mi LOG y me repite su final: no me ha oído
+            if (qsoGuardado && paso == 3 && txActivo && ++finRepes > FIN_REPETIR) paso = 4;      // sigue sin oírme: el 73 y se termina
+            boolean repito = qsoGuardado && paso >= 3 && !txActivo && repetirElFinal();
+            if (repito) estado = de + " no te ha oído: se le repite el " + (paso == 3 ? "RR73" : "73");
             if (paso >= 0) {
                 // 0.40: si me manda RR73 (o RRR), el contacto ya va a Mi LOG; después envío mi 73
                 String ult = msg.trim().endsWith(" RR73") || msg.trim().endsWith(" RRR") ? "si" : "";
@@ -590,9 +614,11 @@ final class QsoMovil {
                 estado = "Contacto con " + dx + " guardado en Mi LOG: envío 73 para terminar.";
                 actualizarPlan();
             } else if (t.endsWith(" 73") || ((t.endsWith(" RR73") || t.endsWith(" RRR")) && !txActivo)) {
+                if (t.endsWith(" 73") && txActivo && auto && qsoGuardado && sel == 3) return;      // 0.52: mientras salía el 73 se ha visto que repite: no ha oído el RR73
                 if (t.endsWith(" 73")) envie73 = true;
                 if (!qsoGuardado) guardarContacto(p.modo());
                 if (!t.endsWith(" RRR") && txActivo) {
+                    if (auto) { finHasta = System.currentTimeMillis() + 5 * (p.modo() == GeneradorFtx.Modo.FT4 ? 7500 : 15000); finAccion = ultimaAccion; finDial = CatMovil.frecuencia(); }      // 0.52
                     txActivo = false;
                     emisor().ponerPlan(null);
                     estado = "Contacto con " + dx + " terminado y guardado en Mi LOG.";

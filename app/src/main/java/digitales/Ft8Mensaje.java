@@ -401,6 +401,27 @@ public final class Ft8Mensaje {
     }
 
     /**
+     * 2.58: ¿cabe este indicativo en un mensaje normal? (EA4XYZ, EA4XYZ/P…). Los que no (W1AW/9, EA8/EA4XYZ, EG70ABC, EG4ABCD) van en claro en
+     * los mensajes sin locator ni informe, y entre &lt; &gt; (resumidos) en los que lo llevan, como en WSJT-X.
+     */
+    public static boolean esNormal(String c) {
+        return c != null && base(c).matches("([A-Z]{0,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,3}") && indicativoValido(base(c));
+    }
+
+    /**
+     * 2.58: los dos indicativos, como hay que escribirlos. conDato = el mensaje lleva locator o informe: el que no es normal va entre &lt; &gt;.
+     * Sin dato, va en claro el que no es normal y entre &lt; &gt; el otro (si no lo es ninguno, en claro el mío: el suyo ya se conoce).
+     */
+    public static String pareja(String dx, String mio, boolean conDato) {
+        boolean suyo = esNormal(dx), yo = esNormal(mio);
+        if (suyo && yo) return dx + " " + mio;
+        // con un indicativo entre < > el otro no puede llevar /P ni /R: entonces cuenta como no normal
+        boolean s = suyo && !dx.contains("/"), y = yo && !mio.contains("/");
+        if (conDato) return (s ? dx : "<" + dx + ">") + " " + (y ? mio : "<" + mio + ">");
+        return y ? dx + " <" + mio + ">" : "<" + dx + "> " + mio;
+    }
+
+    /**
      * Texto -> 77 bits (0/1). Intenta mensaje normal, luego indicativo no normal y si no, texto libre.
      * Devuelve null si no se puede enviar.
      */
@@ -439,8 +460,8 @@ public final class Ft8Mensaje {
         if (!ok1 || !ok2) return null;
         if (base(w1).length() > 6 && !w1.startsWith("<") && !w1.startsWith("CQ")) return null;
         if (base(w2).length() > 6 && !w2.startsWith("<")) return null;
-        if (w1.startsWith("<") && w2.contains("/")) return null;
-        if (w2.startsWith("<") && w1.contains("/")) return null;
+        if (w1.startsWith("<") && w2.contains("/") && !w2.startsWith("<")) return null;      // 2.58: los dos entre < >, sí
+        if (w2.startsWith("<") && w1.contains("/") && !w1.startsWith("<")) return null;
         int ir = 0, irpt = 1;
         long igrid4;
         String ult = w.get(nw - 1);
@@ -591,8 +612,8 @@ public final class Ft8Mensaje {
         else if (c1.startsWith("<")) { iflip = 0; resumido = c1; llano = c2; }
         else if (c2.startsWith("<")) { iflip = 1; resumido = c2; llano = c1; }
         else {   // ninguno entre <>: va en claro el que no es normal
-            if (!indicativoValido(base(c2))) { iflip = 0; resumido = c1; llano = c2; }
-            else if (!indicativoValido(base(c1))) { iflip = 1; resumido = c2; llano = c1; }
+            if (!indicativoValido(base(c2)) || !esNormal(c2)) { iflip = 0; resumido = c1; llano = c2; }      // 2.58: también EG4ABCD
+            else if (!indicativoValido(base(c1)) || !esNormal(c1)) { iflip = 1; resumido = c2; llano = c1; }
             else return null;
         }
         llano = llano.replace("<", "").replace(">", "");
