@@ -37,6 +37,9 @@ final class Qrz {
     /** Por qué no ha encontrado nada la última vez ("" si ha ido bien o simplemente no está). */
     volatile String ultimoError = "";
 
+    /** 0.52: el país de un indicativo (lo pone la pantalla): para saber si un portable está fuera de su casa. */
+    java.util.function.Function<String, String> pais = c -> "";
+
     boolean configurado() { return !usuario().isEmpty() && !clave().isEmpty(); }
 
     /** {nombre, qth, grid} si el indicativo está en QRZ.com; null si no está (o no se ha podido consultar). Fuera del hilo de la pantalla. */
@@ -51,18 +54,21 @@ final class Qrz {
         try {
             for (int intento = 0; intento < 2; intento++) {
                 if (sesion == null || sesion.isEmpty()) {
-                    String xml = get("https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuario(), "UTF-8")
+                    String xml = get(servidorQrz + "/xml/current/?username=" + URLEncoder.encode(usuario(), "UTF-8")
                             + ";password=" + URLEncoder.encode(clave(), "UTF-8") + ";agent=Bitacora26-movil");
                     sesion = etiqueta(xml, "Key");
                     if (sesion.isEmpty()) { String e = etiqueta(xml, "Error"); ultimoError = "QRZ.com: " + (e.isEmpty() ? "no contesta" : e); return null; }
                 }
-                String xml = get("https://xmldata.qrz.com/xml/current/?s=" + sesion + ";callsign=" + URLEncoder.encode(call.trim(), "UTF-8"));
+                String xml = get(servidorQrz + "/xml/current/?s=" + sesion + ";callsign=" + URLEncoder.encode(call.trim(), "UTF-8"));
                 if (xml.contains("Session Timeout") || xml.contains("Invalid session key")) { sesion = null; continue; }
-                if (!etiqueta(xml, "call").equalsIgnoreCase(call.trim())) return null;
+                // 0.52, como el PC (2.64): la ficha de un portable (EA1QAB/P) viene a nombre del indicativo de casa; y si no viene, se pide la de casa
+                String casa = Portable.casa(call), devuelto = etiqueta(xml, "call");
+                if (!devuelto.equalsIgnoreCase(call.trim()) && (casa.isEmpty() || !devuelto.equalsIgnoreCase(casa)))
+                    return casa.isEmpty() ? null : Portable.recorta(call, buscar(casa), pais);
                 String nombre = (etiqueta(xml, "fname") + " " + etiqueta(xml, "name")).trim();
                 String qth = etiqueta(xml, "qth");
                 if (qth.isEmpty()) qth = etiqueta(xml, "addr2");
-                return new String[]{nombre, qth, etiqueta(xml, "grid")};
+                return Portable.recorta(call, new String[]{nombre, qth, etiqueta(xml, "grid")}, pais);
             }
         } catch (Exception e) { ultimoError = "sin conexión con QRZ.com"; }
         return null;
@@ -78,19 +84,22 @@ final class Qrz {
         try {
             for (int intento = 0; intento < 2; intento++) {
                 if (hamqthSesion == null || hamqthSesion.isEmpty()) {
-                    String xml = get("https://www.hamqth.com/xml.php?u=" + URLEncoder.encode(u, "UTF-8") + "&p=" + URLEncoder.encode(p, "UTF-8"));
+                    String xml = get(servidorHamQth + "/xml.php?u=" + URLEncoder.encode(u, "UTF-8") + "&p=" + URLEncoder.encode(p, "UTF-8"));
                     hamqthSesion = etiqueta(xml, "session_id");
                     if (hamqthSesion.isEmpty()) { ultimoError = "HamQTH: usuario o contraseña incorrectos"; return null; }
                 }
-                String xml = get("https://www.hamqth.com/xml.php?id=" + URLEncoder.encode(hamqthSesion, "UTF-8") + "&callsign=" + URLEncoder.encode(call.trim(), "UTF-8") + "&prg=Bitacora26");
+                String xml = get(servidorHamQth + "/xml.php?id=" + URLEncoder.encode(hamqthSesion, "UTF-8") + "&callsign=" + URLEncoder.encode(call.trim(), "UTF-8") + "&prg=Bitacora26");
                 String error = etiqueta(xml, "error");
                 if (error.toLowerCase(java.util.Locale.ROOT).contains("session")) { hamqthSesion = null; continue; }
-                if (!error.isEmpty() || !xml.contains("<search")) return null;
+                if (!error.isEmpty() || !xml.contains("<search")) {
+                    String casa = Portable.casa(call);      // 0.52
+                    return casa.isEmpty() ? null : Portable.recorta(call, buscarHamQth(casa), pais);
+                }
                 String nombre = etiqueta(xml, "adr_name");
                 if (nombre.isEmpty()) nombre = etiqueta(xml, "nick");
                 String qth = etiqueta(xml, "qth");
                 if (qth.isEmpty()) qth = etiqueta(xml, "adr_city");
-                return new String[]{nombre, qth, etiqueta(xml, "grid")};
+                return Portable.recorta(call, new String[]{nombre, qth, etiqueta(xml, "grid")}, pais);
             }
         } catch (Exception e) { ultimoError = "sin conexión con HamQTH"; }
         return null;
@@ -100,7 +109,7 @@ final class Qrz {
     String probar() {
         sesion = null;
         try {
-            String xml = get("https://xmldata.qrz.com/xml/current/?username=" + URLEncoder.encode(usuario(), "UTF-8")
+            String xml = get(servidorQrz + "/xml/current/?username=" + URLEncoder.encode(usuario(), "UTF-8")
                     + ";password=" + URLEncoder.encode(clave(), "UTF-8") + ";agent=Bitacora26-movil");
             sesion = etiqueta(xml, "Key");
             if (!sesion.isEmpty()) return null;
@@ -110,6 +119,9 @@ final class Qrz {
             return "Sin conexión con QRZ.com";
         }
     }
+
+    /** Solo para las pruebas: otra dirección en vez de las de verdad. */
+    static String servidorQrz = "https://xmldata.qrz.com", servidorHamQth = "https://www.hamqth.com";
 
     private static String get(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();

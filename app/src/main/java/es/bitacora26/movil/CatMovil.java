@@ -27,7 +27,7 @@ final class CatMovil {
             // Kenwood
             "Kenwood TS-870", "Kenwood TS-570", "Kenwood TS-590S", "Kenwood TS-590SG", "Kenwood TS-2000", "Kenwood TS-480", "Kenwood TS-890S",
             "Kenwood TS-850", "Kenwood TS-450S", "Kenwood TS-690S", "Kenwood TS-950S / TS-950SDX", "Kenwood TS-50S", "Kenwood TS-140S",
-            "Kenwood TS-680S", "Kenwood TS-940S",
+            "Kenwood TS-680S", "Kenwood TS-940S", "Kenwood TS-440S", "Kenwood TS-790",
             // Yaesu de CAT nuevo (texto)
             "Yaesu FT-891", "Yaesu FT-991 / FT-991A", "Yaesu FT-710", "Yaesu FTX-1", "Yaesu FTDX10", "Yaesu FTDX101D", "Yaesu FTDX101MP",
             "Yaesu FT-DX3000", "Yaesu FT-DX1200", "Yaesu FT-DX5000", "Yaesu FT-DX9000", "Yaesu FT-2000", "Yaesu FT-950", "Yaesu FT-450 / FT-450D",
@@ -37,10 +37,13 @@ final class CatMovil {
             "Yaesu FT-840", "Yaesu FT-890", "Yaesu FT-900", "Yaesu FT-600", "Yaesu FT-920", "Yaesu FT-990 (ROM 1.3)", "Yaesu FT-1000D",
             "Yaesu FT-1000MP / MARK-V", "Yaesu FT-100 / FT-100D",
             // Icom
-            "Icom IC-7300", "Icom IC-7300MK2", "Icom IC-705", "Icom IC-9700", "Icom IC-7610", "Icom IC-7100", "Icom IC-905", "Icom IC-7851",
+            "Icom IC-7300", "Icom IC-7300MK2", "Icom IC-705", "Icom IC-9700", "Icom IC-7610", "Icom IC-7100", "Icom IC-905", "Icom IC-7851", "Icom IC-7850",
             "Icom IC-7760", "Icom IC-7000", "Icom IC-7200", "Icom IC-7410", "Icom IC-7600", "Icom IC-7700", "Icom IC-7800", "Icom IC-9100",
-            "Icom IC-718", "Icom IC-746", "Icom IC-746PRO", "Icom IC-756", "Icom IC-756PRO", "Icom IC-756PROII", "Icom IC-756PROIII",
+            "Icom IC-718", "Icom IC-746", "Icom IC-746PRO", "Icom IC-7400", "Icom IC-756", "Icom IC-756PRO", "Icom IC-756PROII", "Icom IC-756PROIII",
             "Icom IC-703", "Icom IC-706", "Icom IC-706MKII", "Icom IC-706MKIIG", "Icom IC-910", "Icom IC-735", "Icom IC-820H", "Icom IC-821H",
+            // 0.52 (PC 2.49): Icom más antiguas (frecuencia y modo)
+            "Icom IC-707", "Icom IC-725", "Icom IC-726", "Icom IC-728", "Icom IC-729", "Icom IC-736", "Icom IC-737", "Icom IC-738", "Icom IC-751", "Icom IC-761",
+            "Icom IC-765", "Icom IC-775", "Icom IC-781", "Icom IC-970", "Icom IC-271", "Icom IC-275", "Icom IC-471", "Icom IC-475", "Icom IC-575", "Icom IC-1275",
             // Xiegu (hablan como Icom)
             "Xiegu G90 (CI-V como Icom)", "Xiegu X6100 (CI-V como Icom)", "Xiegu X6200 (CI-V como Icom)", "Xiegu X5105 (CI-V como Icom)",
             "Xiegu X108G (CI-V como Icom)",
@@ -145,6 +148,9 @@ final class CatMovil {
         m.requestPermission(d, PendingIntent.getBroadcast(c, 0, i, f));
     }
 
+    /** 0.52 (PC 2.49): la dirección CI-V con la que contestó la Icom, si no es la de fábrica (0 = la de fábrica). La guarda la pantalla para la próxima vez. */
+    static volatile int civ = 0;
+
     /**
      * Conecta con la emisora (en segundo plano: tarda). baudios = la que funcionó la última vez (0 = ninguna): se prueba primero.
      * Devuelve un texto con lo que ha pasado (null = bien).
@@ -162,10 +168,11 @@ final class CatMovil {
             PuertoSerie.dispositivo = d;
             String com = "USB" + puerto;
             // La velocidad la busca siempre sola, probando primero la que funcionó la última vez (así conecta enseguida)
-            long[] rv = RigDirecto.buscarVelocidad(mod, com, baudios, avance);
-            int b = (int) rv[0];
+            long[] rv = RigDirecto.buscarVelocidad(mod, com, baudios, civ, avance);
+            int b = (int) rv[0], dir = rv.length > 2 ? (int) rv[2] : 0;      // 0.52: y la dirección CI-V de las Icom
             if (avance != null) avance.accept("Conectando a " + b + " baudios…");
-            RigDirecto r = RigDirecto.abrir(mod, com, b);
+            RigDirecto r = RigDirecto.abrir(mod, com, b, dir);
+            civ = dir == RigDirecto.direccionCiv(mod) ? 0 : dir;
             r.alResponder(CatMovil::respuesta);
             rig = r;
             RigDirecto.actual = r;
@@ -263,7 +270,21 @@ final class CatMovil {
         catch (Exception e) { registro("No se puede: " + e.getMessage()); return e.getMessage(); }
     }
 
-    static String ponerFrecuencia(long hz) { return poner("Freq", (int) hz); }
+    static String ponerFrecuencia(long hz) {
+        if (rig != null && hz > topeHz(modelo)) return "La " + modeloCorto(modelo) + " no llega a " + Frecuencia.banda(hz / 1_000_000.0) + ": no se le ha mandado nada.";      // 0.52
+        return poner("Freq", (int) hz);
+    }
+
+    /**
+     * 0.52, como el PC (2.50): hasta dónde llegan las Yaesu que solo tienen HF y 6 m. Con 2 m y 70 cm no aceptaban la frecuencia, pero sí el modo: se quedaban
+     * en FM en la banda en la que estuvieran. De las demás no se sabe: se les manda, como siempre.
+     */
+    static int topeHz(String modelo) {
+        String m = modelo == null ? "" : modelo.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (m.contains("FT891")) return 56_000_000;
+        if (m.contains("FT710") || m.contains("FTDX10")) return 75_000_000;   // también la FTDX101
+        return Integer.MAX_VALUE;
+    }
 
     /** Modo del LOG (USB, LSB, CW, AM, FM, DATA…) → modo de la emisora. */
     static String ponerModo(String m) {

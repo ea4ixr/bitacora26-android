@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.51";
+    static final String VERSION = "0.52";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
         nube = new Nube(prefs, db);
         radioclub = new RadioclubMovil(this, nube);
         qrz = new Qrz(prefs);
+        qrz.pais = this::entidad;      // 0.52
         wifi = new Wifi(prefs, db, nube);
         servicios = new Servicios(prefs);
         central = new Central(this, prefs, db, nube, this::operador);
@@ -326,6 +327,21 @@ public class MainActivity extends Activity {
             return hora;
         }
     }
+
+    /** 0.52: y la fecha de ese momento: de noche, en hora local puede ser ya otro día. */
+    String fechaParaVer(String fecha, String hora) {
+        if (!prefs.getBoolean("verLocal", false) || hora == null || fecha == null) return fecha;
+        try {
+            SimpleDateFormat u = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ROOT);
+            u.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return new SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(u.parse(fecha + " " + hora));
+        } catch (Exception e) {
+            return fecha;
+        }
+    }
+
+    /** El país (entidad) de un indicativo, o «». */
+    private String entidad(String indicativo) { String[] p = Paises.de(this, indicativo, ""); return p == null ? "" : p[1]; }
 
     GradientDrawable fondo(int color, int borde, int radio) {
         GradientDrawable g = new GradientDrawable();
@@ -661,8 +677,12 @@ public class MainActivity extends Activity {
         LinearLayout txtPais = new LinearLayout(this);
         txtPais.setOrientation(LinearLayout.VERTICAL);
         TextView pais = texto("", 16, TEXTO, true), sub = texto("Escribe o dicta el indicativo", 13, GRIS, false);
+        TextView antes = texto("", 12, TEXTO, false);      // 0.52 (PC 2.63): los últimos contactos con esa estación
+        antes.setPadding(0, dp(4), 0, 0);
+        antes.setVisibility(View.GONE);
         txtPais.addView(pais);
         txtPais.addView(sub);
+        txtPais.addView(antes);
         tarjPais.addView(txtPais, new LinearLayout.LayoutParams(0, -2, 1));
         tarjPais.setVisibility(View.GONE);   // sale al escribir el indicativo
         tarjPais.setOnClickListener(v -> {   // al pulsarla, la página de ese indicativo en QRZ.com (en CB no)
@@ -694,13 +714,19 @@ public class MainActivity extends Activity {
             bandera.setImageBitmap(bm);
             bandera.setVisibility(bm == null ? View.GONE : View.VISIBLE);
             tarjPais.setVisibility(i.length() < 2 ? View.GONE : View.VISIBLE);
-            if (i.length() < 3) { sub.setText(""); sub.setTextColor(GRIS); return; }
-            String ya = db.yaTrabajado(i.toUpperCase(Locale.ROOT));
+            if (i.length() < 3) { sub.setText(""); sub.setTextColor(GRIS); antes.setVisibility(View.GONE); return; }
             int n = db.contar("indicativo = ?", i.toUpperCase(Locale.ROOT));
+            StringBuilder ult = new StringBuilder();
+            if (n > 0) for (Db.Qso x : db.anteriores(i.toUpperCase(Locale.ROOT), 5))
+                ult.append(ult.length() > 0 ? "\n" : "").append(fechaParaVer(x.fecha, x.hora)).append("  ").append(horaParaVer(x.fecha, x.hora)).append(prefs.getBoolean("verLocal", false) ? " local" : " UTC")
+                        .append("  ·  ").append(x.banda).append("  ·  ").append(x.modo);
+            if (n > 5) ult.append("\n… y ").append(n - 5).append(" más");
+            antes.setText(ult);
+            antes.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
             StringBuilder s = new StringBuilder();
             if (nombre.getText().length() > 0) s.append(nombre.getText());
             if (qth.getText().length() > 0) s.append(s.length() > 0 ? " · " : "").append(qth.getText());
-            s.append(s.length() > 0 ? " · " : "").append(n == 0 ? "Nuevo: no lo tienes en el LOG" : n + (n == 1 ? " contacto anterior" : " contactos anteriores") + " (" + ya + ")");
+            s.append(s.length() > 0 ? " · " : "").append(n == 0 ? "Nuevo: no lo tienes en el LOG" : n + (n == 1 ? " contacto anterior:" : " contactos anteriores:"));
             sub.setText(s);
             sub.setTextColor(n == 0 ? VERDE : GRIS);
         };
@@ -714,6 +740,7 @@ public class MainActivity extends Activity {
             autoCampos[k].setText(val);
             autoValor[k] = autoCampos[k].getText().toString();
         };
+        final String[] enLugar = {""};      // 0.52: el indicativo que viene de un aviso de POTA o SOTA: de su ficha solo vale el nombre
         final Runnable[] buscarQrz = new Runnable[1];
         buscarQrz[0] = () -> {
             String i = ind.getText().toString().trim().toUpperCase(Locale.ROOT);
@@ -733,8 +760,10 @@ public class MainActivity extends Activity {
                     verQrz.setVisibility(View.VISIBLE);
                     if (faltan) {   // solo lo que falta: primero van los datos propios
                         rellenar.accept(0, d[0].toUpperCase(Locale.ROOT));
-                        rellenar.accept(1, d[1].toUpperCase(Locale.ROOT));
-                        rellenar.accept(2, d[2].toUpperCase(Locale.ROOT));
+                        if (!i.equals(enLugar[0])) {
+                            rellenar.accept(1, d[1].toUpperCase(Locale.ROOT));
+                            rellenar.accept(2, d[2].toUpperCase(Locale.ROOT));
+                        }
                     }
                     pintarPais.run();
                 });
@@ -754,7 +783,7 @@ public class MainActivity extends Activity {
                     autoValor[k] = "";
                 }
                 if (i.length() >= 3) {
-                    String[] d = db.datosDe(i.toUpperCase(Locale.ROOT));   // primero los datos propios, como en el PC
+                    String[] d = misDatos(i.toUpperCase(Locale.ROOT), cb);   // primero los datos propios, como en el PC
                     if (d == null && cb) { String[] l = db.datosCb(i.toUpperCase(Locale.ROOT)); if (l != null) d = new String[]{l[0], l[1], null}; }   // luego la lista BANDA CIUDADANA
                     if (d != null) {
                         rellenar.accept(0, d[0]);
@@ -830,6 +859,17 @@ public class MainActivity extends Activity {
             if (!pr[1].isEmpty()) frec.setText(pr[1]);
             ind.setText(pr[0]);
             ind.setSelection(ind.getText().length());
+            if (!pr[5].isEmpty()) {      // 0.52
+                enLugar[0] = pr[0].toUpperCase(Locale.ROOT);
+                String[] suyo = {null, pr[6].toUpperCase(Locale.ROOT), pr[7]};
+                for (int k = 1; k < 3; k++) { autoCampos[k].setText(suyo[k]); autoValor[k] = autoCampos[k].getText().toString(); }
+                coment.setText(pr[5]);
+                pintarPais.run();
+                if (pr[7].isEmpty() && pr[5].startsWith("SOTA ")) hiloParques.execute(() -> {
+                    String g = Parques.locatorDeCima(pr[5].substring(5));
+                    if (!g.isEmpty()) ui.post(() -> { if (pr[0].equalsIgnoreCase(ind.getText().toString().trim())) rellenar.accept(2, g); });
+                });
+            }
             // Cuando termine la búsqueda normal, se completa con lo que da el Cluster de Bitácora 26 (solo lo vacío), como el PC
             if (!pr[2].isEmpty() || !pr[3].isEmpty() || !pr[4].isEmpty()) ui.postDelayed(() -> {
                 if (!pr[0].equalsIgnoreCase(ind.getText().toString().trim())) return;
@@ -871,15 +911,56 @@ public class MainActivity extends Activity {
             q.comentario = coment.getText().toString().trim().toUpperCase(Locale.ROOT);
             q.operador = operador();
             if (nomAct != null) { q.actividadNumeral = act; q.actividad = nomAct; }
+            // 0.52: las reglas del PC: la banda y el modo de la actividad, y no contar dos veces el mismo contacto
+            String noEntra = noEntra(q);
+            if (!noEntra.isEmpty()) {
+                new AlertDialog.Builder(this).setTitle("No entra en la actividad").setMessage(noEntra + "\n\n¿Lo guardo solo en tu LOG, sin actividad?")
+                        .setPositiveButton("Solo en el LOG", (d, w) -> { q.actividadNumeral = 0; q.actividad = ""; guardarContacto(q); })
+                        .setNegativeButton("Volver", null).show();
+                return;
+            }
+            guardarContacto(q);
+        });
+        contenido.addView(guardar, separado(18));
+        // El teclado no sale solo al abrir: sale al tocar el indicativo
+        contenido.setFocusableInTouchMode(true);
+        contenido.requestFocus();
+    }
+
+    /** 0.52: por qué ese contacto no entra en su actividad («» = entra, o no lleva actividad), con las mismas reglas que el PC. */
+    private String noEntra(Db.Qso q) {
+        if (q.actividadNumeral <= 0) return "";
+        try {
+            String solo = ReglasActividad.soloAdmite(Nube.decodificar(db.datosActividad(q.actividadNumeral)), q.banda, q.modo);
+            if (!solo.isEmpty()) return "«" + q.actividad + "» solo admite " + solo + ", y este contacto es de " + q.banda + " en " + q.modo + ".";
+            String hora = db.yaEnActividad(q);
+            if (hora != null) return "Hoy ya has apuntado a " + q.indicativo + " en " + q.banda + " en " + q.modo + " en «" + q.actividad + "», a las "
+                    + horaParaVer(q.fecha, hora) + (prefs.getBoolean("verLocal", false) ? "" : " UTC") + ". No cuenta dos veces.";
+        } catch (Exception ignored) { }
+        return "";
+    }
+
+    /** 0.52, como el PC (2.34): en una actividad de CB, si el indicativo no está en la lista BANDA CIUDADANA, se apunta en el comentario. */
+    private void marcarSinRegistrar(Db.Qso q) {
+        if (q.actividadNumeral > 0 && "CB".equals(q.banda) && db.tamListaCb() > 0) q.comentario = ReglasActividad.comentarioCb(q.comentario, db.datosCb(q.indicativo) != null);
+    }
+
+    /** Si es de una actividad del radioclub, va también al LOG Radioclub. */
+    private void apuntarEnElClub(Db.Qso q, String uuid) {
+        if (q.actividadNumeral <= 0 || !RadioclubMovil.LISTO.equals(radioclub.estado())) return;
+        String actUuid = db.uuidActividad(q.actividadNumeral);
+        if (radioclub.esActividadDelClub(actUuid)) new Thread(() -> {
+            String r = radioclub.apuntarContacto(q, uuid, actUuid);
+            if (!r.isEmpty()) ui.post(() -> Toast.makeText(this, "No ha llegado al LOG Radioclub: " + r + ". Llegará cuando lo sincronice el PC.", Toast.LENGTH_LONG).show());
+        }, "QsoRc").start();
+    }
+
+    /** Guarda el contacto escrito a mano: en Mi LOG, en el del radioclub si toca, en los servicios online y en la cola del PC. */
+    private void guardarContacto(Db.Qso q) {
+            marcarSinRegistrar(q);
             String uuid = db.guardar(q);
             String op = operador();
-            if (q.actividadNumeral > 0 && RadioclubMovil.LISTO.equals(radioclub.estado())) {
-                String actUuid = db.uuidActividad(q.actividadNumeral);
-                if (radioclub.esActividadDelClub(actUuid)) new Thread(() -> {
-                    String r = radioclub.apuntarContacto(q, uuid, actUuid);
-                    if (!r.isEmpty()) ui.post(() -> Toast.makeText(this, "No ha llegado al LOG Radioclub: " + r + ". Llegará cuando lo sincronice el PC.", Toast.LENGTH_LONG).show());
-                }, "QsoRc").start();
-            }
+            apuntarEnElClub(q, uuid);
             hiloServicios.execute(() -> {
                 // Primero a los servicios online (con las cuentas del PC); luego a la cola del PC diciendo a cuáles ya ha ido
                 String[] subida = servicios.subir(q, prefs.getString("miLocator", "").isEmpty() ? prefs.getString("gridCuenta", "") : prefs.getString("miLocator", ""));
@@ -890,13 +971,8 @@ public class MainActivity extends Activity {
                 });
             });
             prefs.edit().putString("banda", bandaSel).putString("modo", modoSel).apply();
-            Toast.makeText(this, "Guardado: " + i + " · " + q.hora + " UTC", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Guardado: " + q.indicativo + " · " + q.hora + " UTC", Toast.LENGTH_SHORT).show();
             mostrar("CONTACTO");   // formulario limpio para el siguiente
-        });
-        contenido.addView(guardar, separado(18));
-        // El teclado no sale solo al abrir: sale al tocar el indicativo
-        contenido.setFocusableInTouchMode(true);
-        contenido.requestFocus();
     }
 
     // ------------------------------------------------------------------ dictar el indicativo por voz
@@ -1143,7 +1219,8 @@ public class MainActivity extends Activity {
             izq.setOrientation(LinearLayout.VERTICAL);
             izq.addView(texto(q.indicativo, 15, q.confirmado() ? NARANJA : TEXTO, true));
             String fv = Frecuencia.adif(q.freq);
-            StringBuilder det = new StringBuilder(q.banda + (fv.isEmpty() ? "" : " · " + fv) + " · " + q.modo + " · " + q.fecha.substring(0, Math.min(5, q.fecha.length())) + " "
+            String dia = fechaParaVer(q.fecha, q.hora);
+            StringBuilder det = new StringBuilder(q.banda + (fv.isEmpty() ? "" : " · " + fv) + " · " + q.modo + " · " + dia.substring(0, Math.min(5, dia.length())) + " "
                     + horaParaVer(q.fecha, q.hora));
             if (q.nombre != null && !q.nombre.isEmpty()) det.append(" · ").append(q.nombre);
             if (q.qth != null && !q.qth.isEmpty()) det.append(" · ").append(q.qth);
@@ -1402,7 +1479,7 @@ public class MainActivity extends Activity {
         int[] r = db.resumenConfirmaciones();
         LinearLayout t = tarjeta();
         t.addView(texto(r[0] + " contactos confirmados", 18, NARANJA, true));
-        t.addView(texto("LoTW " + r[1] + " · eQSL " + r[2] + " · QRZ.com " + r[3] + " · Bitácora 26 " + r[4], 14, GRIS, false));
+        t.addView(texto("LoTW " + r[1] + " · eQSL " + r[2] + " · QRZ.com " + r[3] + " · Bitácora 26 " + r[4] + " · en papel " + r[5], 14, GRIS, false));
         contenido.addView(t, separado(8));
         TextView n = texto("Si tienes PC, las baja el PC y llegan al móvil al sincronizar. También puedes bajarlas desde aquí "
                 + "(eQSL, LoTW y QRZ.com, con las cuentas de Servicios online): solo se marca qué contactos están confirmados, sin tarjetas QSL. "
@@ -1418,7 +1495,7 @@ public class MainActivity extends Activity {
             if (!q.confirmado()) continue;
             LinearLayout f = tarjeta();
             f.addView(texto(q.indicativo, 15, NARANJA, true));
-            f.addView(texto(q.banda + " · " + q.modo + " · " + q.fecha + " · " + textoConf(q), 12, GRIS, false));
+            f.addView(texto(q.banda + " · " + q.modo + " · " + fechaParaVer(q.fecha, q.hora) + " · " + textoConf(q), 12, GRIS, false));
             contenido.addView(f, separado(6));
             if (++vistos >= 30) break;
         }
@@ -1533,6 +1610,7 @@ public class MainActivity extends Activity {
         if ((q.qsl & 4) != 0) s.add("eQSL");
         if ((q.qsl & 16) != 0) s.add("QRZ");
         if ((q.qsl & 34) != 0 || (q.conf != null && !q.conf.isEmpty())) s.add("Bitácora 26");
+        if ((q.qsl & Db.PAPEL_REC) != 0) s.add("en papel");      // 0.52
         return String.join(" · ", s);
     }
 
@@ -1760,12 +1838,13 @@ public class MainActivity extends Activity {
             con.setEnabled(false);
             avance.setText("Conectando…");
             hiloCat.execute(() -> {
+                CatMovil.civ = prefs.getInt("catCiv", 0);      // 0.52: Icom: la dirección con la que contestó la última vez
                 String error = CatMovil.conectar(this, modelo, puerto, vel, txt -> ui.post(() -> avance.setText(txt)));
                 if (error == null && digEscuchando() && "FTX".equals(prefs.getString("digTipo", "FTX"))) FiltroFt8.abrir();   // 0.51
                 ui.post(() -> {
                     if (error == null) {
                         // Se guarda la que ha contestado, para probarla primero la próxima vez
-                        prefs.edit().putInt("catBaudios", CatMovil.ultimaVelocidad(CatMovil.estado)).apply();
+                        prefs.edit().putInt("catBaudios", CatMovil.ultimaVelocidad(CatMovil.estado)).putInt("catCiv", CatMovil.civ).apply();
                         ServicioEnElAire.actualizar(this, digEscuchando());   // la emisora sigue conectada en segundo plano
                         if ("AIRE".equals(pantalla)) mostrar("AIRE");
                     } else {
@@ -1784,7 +1863,7 @@ public class MainActivity extends Activity {
         String[] nombres = new String[CatMovil.MODELOS.length];
         for (int i = 0; i < nombres.length; i++) nombres[i] = CatMovil.MODELOS[i] + (CatMovil.MODELOS[i].startsWith("Otra") || RigDirecto.probada(CatMovil.MODELOS[i]) ? "" : "   (EN PRUEBAS)");
         new AlertDialog.Builder(this).setTitle("Tu emisora").setItems(nombres, (dlg, i) -> {
-            prefs.edit().putString("catModelo", CatMovil.MODELOS[i]).putInt("catBaudios", 0).apply();
+            prefs.edit().putString("catModelo", CatMovil.MODELOS[i]).putInt("catBaudios", 0).putInt("catCiv", 0).apply();
             mostrar("AIRE");
         }).show();
     }
@@ -3401,6 +3480,13 @@ public class MainActivity extends Activity {
         if (QsoMovil.txMsg[5].isEmpty()) QsoMovil.generarMensajes();
     }
 
+    /** Nombre, QTH y locator de un contacto anterior. 0.52 (PC 2.64): si es un portable (EA1QAB/P) y no se ha hablado con él así, los de casa. */
+    private String[] misDatos(String call, boolean cb) {
+        String[] d = db.datosDe(call);
+        String casa = cb ? "" : Portable.casa(call);
+        return d != null || casa.isEmpty() ? d : Portable.recorta(call, db.datosDe(casa), this::entidad);
+    }
+
     /** Un contacto FT8/FT4 terminado: a Mi LOG (si la pantalla no está, se guarda al volver). */
     private static void guardarQsoFt8(String call, String grid, String rstS, String rstR, long cuando, long hz, digitales.GeneradorFtx.Modo m) {
         Object[] q = {call, grid, rstS, rstR, cuando, hz, m};
@@ -3432,7 +3518,7 @@ public class MainActivity extends Activity {
                 String g = x[2] == null ? "" : x[2].trim().toUpperCase(Locale.ROOT);
                 if (g.length() >= 4 && (datos[2].isEmpty() || (g.startsWith(datos[2]) && g.length() > datos[2].length()))) datos[2] = g;
             };
-            try { completar.accept(db.datosDe(call), false); } catch (Exception ignored) { }   // primero los datos propios
+            try { completar.accept(misDatos(call, false), false); } catch (Exception ignored) { }   // primero los datos propios
             if (datos[0].isEmpty() || datos[1].isEmpty() || datos[2].length() < 6) {
                 try { completar.accept(qrz.buscar(call), true); } catch (Exception ignored) { }   // luego QRZ.com, solo lo que falta
             }
@@ -3459,14 +3545,24 @@ public class MainActivity extends Activity {
         q.modo = ((digitales.GeneradorFtx.Modo) d[6]).name();
         q.nombre = datos[0]; q.qth = datos[1]; q.comentario = "";
         q.operador = operador();
+        // 0.52, como el PC: si hay una actividad en uso y admite esa banda y ese modo, el contacto entra en ella; si no, va solo a Mi LOG
+        int act = prefs.getInt("actividad", 0);
+        String nomAct = act > 0 ? db.nombreActividad(act) : null, aviso = "";
+        if (nomAct != null) {
+            q.actividadNumeral = act; q.actividad = nomAct;
+            String no = noEntra(q);
+            if (!no.isEmpty()) { q.actividadNumeral = 0; q.actividad = ""; aviso = "\n" + no + " Va solo a Mi LOG."; }
+            else aviso = "\nY en la actividad «" + nomAct + "».";
+        }
         String uuid = db.guardar(q);
         String op = operador();
+        apuntarEnElClub(q, uuid);
         hiloServicios.execute(() -> {
             String[] subida = servicios.subir(q, prefs.getString("miLocator", "").isEmpty() ? prefs.getString("gridCuenta", "") : prefs.getString("miLocator", ""));
             nube.encolarQso(q, uuid, op, subida[0]);
             ui.post(() -> sincronizar(false));
         });
-        Toast.makeText(this, "Guardado en Mi LOG: " + q.indicativo + " · " + q.modo + " · " + q.hora + " UTC", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, "Guardado en Mi LOG: " + q.indicativo + " · " + q.modo + " · " + q.hora + " UTC" + aviso, Toast.LENGTH_LONG).show();
     }
 
     /** Antes de la primera transmisión de cada vez que se abre la app, se pregunta (como el PC). */
@@ -3744,6 +3840,7 @@ public class MainActivity extends Activity {
 
     private ClusterDx clusterDx;
     private final List<ClusterDx.Aviso> avisosInternet = new ArrayList<>();
+    private volatile Parques parques;      // 0.52: POTA y SOTA
     private final Map<String, String> estadosCluster = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Boolean> conectadosCluster = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile List<ClusterDx.Aviso> avisosB26 = new ArrayList<>(), avisosCb = new ArrayList<>(), avisosDxB26 = new ArrayList<>();
@@ -3785,7 +3882,8 @@ public class MainActivity extends Activity {
 
     /** Conecta lo que hace falta mientras se está en «En el aire» (como el PC: solo con la ventana abierta). */
     private void arrancarAire() {
-        if (clusterDx == null) clusterDx = new ClusterDx(new ClusterDx.Oyente() {
+        if (clusterDx == null) {
+            ClusterDx.Oyente oyente = new ClusterDx.Oyente() {
             @Override public void aviso(ClusterDx.Aviso a) {
                 synchronized (avisosInternet) {
                     // El mismo aviso repetido (p. ej. el historial al volver a conectar) no se apunta dos veces
@@ -3805,7 +3903,10 @@ public class MainActivity extends Activity {
                 conectadosCluster.put(id, ok);
                 cambiosCluster = true;
             }
-        }, paisesCluster);
+            };
+            parques = new Parques(oyente, paisesCluster);      // antes que el otro: lo mira el reloj
+            clusterDx = new ClusterDx(oyente, paisesCluster);
+        }
         String op = operador();
         String pest = prefs.getString("clPest", "");
         boolean cluster = !"PROPAGACION".equals(prefs.getString("aireVista", "CLUSTER"));
@@ -3841,12 +3942,22 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (!aireEnMarcha) return;
             if (segundosAire % 15 == 0) hiloCluster.execute(MainActivity.this::leerListasB26);
+            if (segundosAire % 5 == 0 && listaCluster != null) mirarParques();      // 0.52
             segundosAire++;
             if (listaCluster != null && cambiosCluster && segundosAire % 2 == 0) { cambiosCluster = false; pintarCluster(); }
             if (tablaProp != null && segundosAire % 3 == 1) pintarPropagacion();
             ui.postDelayed(this, 1000);
         }
     };
+
+    /** 0.52: POTA y SOTA, solo con el Clúster a la vista en «Todos» o en su pestaña (cada una, como mucho, una vez por minuto). */
+    private void mirarParques() {
+        Parques p = parques;
+        String pest = prefs.getString("clPest", "");
+        if (p == null || !pest.isEmpty() && !Parques.es(pest)) return;
+        for (String id : Parques.IDS) if (pest.isEmpty() || pest.equals(id)) hiloParques.execute(() -> p.mirar(id));
+    }
+    private final java.util.concurrent.ExecutorService hiloParques = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     /** Bitácora 26: operadores con ON AIR, anuncios DX de los usuarios y Cluster CB (lo mismo que pide el PC). */
     private void leerListasB26() {
@@ -3914,6 +4025,7 @@ public class MainActivity extends Activity {
         l.addAll(avisosCb);
         l.addAll(avisosDxB26);
         synchronized (avisosInternet) { l.addAll(avisosInternet); }
+        if (parques != null) l.addAll(parques.avisos());      // 0.52
         return l;
     }
 
@@ -3964,7 +4076,7 @@ public class MainActivity extends Activity {
     }
 
     private void pantallaCluster() {
-        // Pestañas: Todos, Bitácora 26, Cluster CB, URE, DXFun y RBN (como en el PC)
+        // Pestañas: Todos, Bitácora 26, Cluster CB, URE, DXFun, RBN, POTA y SOTA (como en el PC)
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         pestanasCluster = new LinearLayout(this);
@@ -4065,7 +4177,7 @@ public class MainActivity extends Activity {
             Integer n = cuenta.get(a.fuente);
             cuenta.put(a.fuente, n == null ? 1 : n + 1);
             if (contados.add(a.dx + "|" + a.banda)) { Integer t = cuenta.get(""); cuenta.put("", t == null ? 1 : t + 1); }
-            if (fuentePest != null && !a.fuente.equals(fuentePest)) continue;
+            if (fuentePest != null && !a.fuente.equals(fuentePest) && !(pest.equals("B26") && a.fuente.equals("Cluster CB"))) continue;      // 0.52: Bitácora 26 es para radioaficionados y para CB (como el PC)
             total++;
             if (a.ms < desde && !enElAire.contains(a)) continue;
             if (!bandas.isEmpty() && !bandas.contains(a.banda)) continue;
@@ -4078,9 +4190,10 @@ public class MainActivity extends Activity {
 
         // Pestañas con su punto (verde = conectado) y el número de avisos
         pestanasCluster.removeAllViews();
-        for (String id : new String[]{"", "B26", "CBB", "URE", "DXFUN", "RBN"}) {
+        for (String id : new String[]{"", "B26", "CBB", "URE", "DXFUN", "RBN", "POTA", "SOTA"}) {
             String nom = nombrePestana(id);
             Integer n = cuenta.get(id.isEmpty() ? "" : nom);
+            if (id.equals("B26")) n = (n == null ? 0 : n) + (cuenta.get("Cluster CB") == null ? 0 : cuenta.get("Cluster CB"));
             boolean ok = id.isEmpty() || (id.equals("B26") ? motivoB26.isEmpty() && nube.conectada() : id.equals("CBB") ? cbConectado : Boolean.TRUE.equals(conectadosCluster.get(id)));
             Button b = ficha((id.isEmpty() ? "" : (ok ? "● " : "○ ")) + nom + "  " + (n == null ? 0 : n), id.equals(pest));
             b.setTextSize(13);
@@ -4162,6 +4275,7 @@ public class MainActivity extends Activity {
         TextView t2 = texto(s.toString(), 12, GRIS, false);
         l2.addView(t2, new LinearLayout.LayoutParams(0, -2, 1));
         f.addView(l2, separado(3));
+        if (!a.ref.isEmpty()) f.addView(texto(a.ref + (a.lugar.isEmpty() ? "" : " · " + a.lugar), 13, VERDE, false), separado(2));      // 0.52: el parque o la cima
         if (!a.comentario.trim().isEmpty()) f.addView(texto(a.comentario.trim(), 12, Color.rgb(200, 212, 230), false), separado(2));
         f.setOnClickListener(v -> irAAviso(a));
         return f;
@@ -4182,13 +4296,15 @@ public class MainActivity extends Activity {
         if (cb ? java.util.Arrays.asList(MODOS_CB).contains(modo) : java.util.Arrays.asList(MODOS_HF).contains(modo)) modoSel = modo;
         prefs.edit().putString("tipo", tipoSel).putString("banda", bandaSel).putString("modo", modoSel).apply();
         String frec = a.hz > 0 ? Frecuencia.adif(Frecuencia.texto(a.hz / 1_000_000.0)) : "";
-        preparado = new String[]{a.dx, frec, a.nombre, a.qth, a.grid};
+        // 0.52, como el PC (2.64): en POTA y SOTA está en ese parque o en esa cima, no en su casa: el QTH y el locator son esos, y la referencia va al comentario
+        preparado = a.ref.isEmpty() ? new String[]{a.dx, frec, a.nombre, a.qth, a.grid, "", "", ""} : new String[]{a.dx, frec, "", "", "", a.fuente + " " + a.ref, a.lugar, a.grid};
         clusterElegido = a.dx + "|" + a.banda;   // se queda marcado en ámbar al volver, como en el PC
         if (CatMovil.abierta() && a.hz > 0) {   // 0.35: con la emisora conectada, se va a la frecuencia del aviso
             long hz = (long) a.hz;
             String mo = a.modo == null ? "" : a.modo.toUpperCase(Locale.ROOT);
             boolean seManda = mo.equals("CW") || mo.equals("AM") || mo.equals("FM") || mo.equals("USB") || mo.equals("LSB");
-            hiloCat.execute(() -> CatMovil.irA(hz, seManda ? mo : null));
+            String modoCat = mo.equals("SSB") ? (hz < 10_000_000 ? "LSB" : "USB") : seManda ? mo : null;      // 0.52, como el PC: la fonía, en LSB por debajo de 10 MHz y en USB por encima
+            catOrden(() -> CatMovil.irA(hz, modoCat));
         }
         if (onAir) enviarOnAir();
         mostrar("CONTACTO");
@@ -4573,7 +4689,7 @@ public class MainActivity extends Activity {
             TextView ind = texto(q.ind, 16, NARANJA, true);
             ind.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             t.addView(ind);
-            t.addView(texto(q.fecha + " " + horaParaVer(q.fecha, q.hora) + " " + horas + " · " + q.banda + " · " + q.modo
+            t.addView(texto(fechaParaVer(q.fecha, q.hora) + " " + horaParaVer(q.fecha, q.hora) + " " + horas + " · " + q.banda + " · " + q.modo
                     + (q.rsts.isEmpty() && q.rstr.isEmpty() ? "" : " · " + q.rsts + "/" + q.rstr), 13, TEXTO, false));
             List<String> d = new ArrayList<>();
             if (!q.op.isEmpty()) d.add("Operador " + q.op);
@@ -5690,6 +5806,9 @@ public class MainActivity extends Activity {
         opcionMas(prefs.getBoolean("verLocal", false) ? "Horas en hora local" : "Horas en UTC",
                 "Pulsa para cambiar. Se guardan siempre en UTC.", () -> { prefs.edit().putBoolean("verLocal", !prefs.getBoolean("verLocal", false)).apply(); mostrar("MAS"); });
         opcionMas("Buscar actualización", "Versión " + VERSION + ". Se mira sola al abrir la app.", () -> mirarActualizacion(true));
+        contenido.addView(rotulo("AYUDA"));      // 0.52
+        opcionMas("Guía de Bitácora 26", "En bitacora26.es: cómo se usa cada cosa", () -> abrirWeb("https://bitacora26.es/guia.html"));
+        opcionMas("Vídeos en YouTube", "Paso a paso, en el canal de Bitácora 26", () -> abrirWeb("https://www.youtube.com/@bitacora26es"));
         // 0.41 (Javier): registro de fallos
         opcionMas(RegistroMovil.autoActivado() ? "Enviar los fallos automáticamente: Sí" : "Enviar los fallos automáticamente: No",
                 "Si la app tiene un fallo, manda lo último de su registro a Bitácora 26 para arreglarlo. Pulsa para cambiar.",
@@ -5701,6 +5820,11 @@ public class MainActivity extends Activity {
                         .setPositiveButton("Vale", null)
                         .setNeutralButton("Abrir la web", (x, y) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://bitacora26.es"))))
                         .show());
+    }
+
+    private void abrirWeb(String direccion) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(direccion))); }
+        catch (Exception e) { Toast.makeText(this, "No se puede abrir " + direccion, Toast.LENGTH_LONG).show(); }
     }
 
     /** 0.41: Más → Enviar el registro de fallos (con una nota opcional). */
@@ -6142,7 +6266,8 @@ public class MainActivity extends Activity {
 
 
     private void abrirQrz(String call) {
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.qrz.com/db/" + Uri.encode(call)))); } catch (Exception ignored) { }
+        String casa = Portable.casa(call);      // 0.52: la página de un portable es la del indicativo de casa
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.qrz.com/db/" + Uri.encode(casa.isEmpty() ? call : casa)))); } catch (Exception ignored) { }
     }
 
     private EditText campoClave(String pista) {

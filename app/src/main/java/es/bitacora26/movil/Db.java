@@ -27,8 +27,11 @@ final class Db extends SQLiteOpenHelper {
         int qsl;
         String freq;   // frecuencia como en el PC: «7,105,000» (MHz, con los miles de Hz)
         String conf;
-        boolean confirmado() { return (qsl & (2 | 4 | 8 | 16 | 32)) != 0 || (conf != null && !conf.isEmpty()); }
+        boolean confirmado() { return (qsl & (2 | 4 | 8 | 16 | 32 | PAPEL_REC)) != 0 || (conf != null && !conf.isEmpty()); }      // 0.52: con su tarjeta en la mano, también
     }
+
+    /** 0.52 (PC 2.58): QSL en papel, dentro de «qsl»: enviada, recibida, y «marcada o quitada a mano» (entonces vale lo último, no la suma). */
+    static final int PAPEL_ENV = 64, PAPEL_REC = 128, PAPEL_TOCADO = 256;
 
     static final class Actividad {
         int numeral;
@@ -158,11 +161,11 @@ final class Db extends SQLiteOpenHelper {
         return r;
     }
 
-    /** Resumen de confirmaciones: {confirmados, LoTW, eQSL, QRZ.com, Bitácora 26} según lo que manda el PC. */
+    /** Resumen de confirmaciones: {confirmados, LoTW, eQSL, QRZ.com, Bitácora 26, en papel (0.52)} según lo que manda el PC. */
     int[] resumenConfirmaciones() {
-        return new int[]{contar("(COALESCE(qsl,0) & 62) <> 0 OR COALESCE(conf,'') <> ''"), contar("(COALESCE(qsl,0) & 8) <> 0"),
+        return new int[]{contar("(COALESCE(qsl,0) & " + (62 | PAPEL_REC) + ") <> 0 OR COALESCE(conf,'') <> ''"), contar("(COALESCE(qsl,0) & 8) <> 0"),
                 contar("(COALESCE(qsl,0) & 4) <> 0"), contar("(COALESCE(qsl,0) & 16) <> 0"),
-                contar("(COALESCE(qsl,0) & 34) <> 0 OR COALESCE(conf,'') <> ''")};
+                contar("(COALESCE(qsl,0) & 34) <> 0 OR COALESCE(conf,'') <> ''"), contar("(COALESCE(qsl,0) & " + PAPEL_REC + ") <> 0")};
     }
 
     List<Qso> todos() {
@@ -189,13 +192,26 @@ final class Db extends SQLiteOpenHelper {
         }
     }
 
-    /** Contactos anteriores con ese indicativo: "40m SSB, 20m FT8" (para avisar de "ya trabajado"). */
-    String yaTrabajado(String indicativo) {
-        StringBuilder sb = new StringBuilder();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT DISTINCT banda, modo FROM qsos WHERE indicativo = ? LIMIT 6", new String[]{indicativo})) {
-            while (c.moveToNext()) { if (sb.length() > 0) sb.append(", "); sb.append(c.getString(0)).append(' ').append(c.getString(1)); }
+    /** 0.52: los últimos contactos con ese indicativo, del más nuevo al más antiguo. */
+    List<Qso> anteriores(String indicativo, int limite) {
+        List<Qso> r = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT " + CAMPOS + " FROM qsos WHERE indicativo = ?" + ORDEN + " LIMIT " + limite, new String[]{indicativo})) {
+            while (c.moveToNext()) r.add(leer(c));
         }
-        return sb.toString();
+        return r;
+    }
+
+    /** 0.52: la hora (UTC) del contacto que ya hay en esa actividad con esa estación, el mismo día, banda y modo; null = no hay. En CB, además, el mismo QRA y QTH (como el PC). */
+    String yaEnActividad(Qso q) {
+        boolean cb = "CB".equalsIgnoreCase(q.banda);
+        String sql = "SELECT COALESCE(hora,'') FROM qsos WHERE actividad_numeral = ? AND fecha = ? AND operador = ? AND indicativo = ? AND banda = ? AND modo = ?"
+                + (cb ? " AND UPPER(TRIM(COALESCE(nombre,''))) = ? AND UPPER(TRIM(COALESCE(qth,''))) = ?" : "") + " LIMIT 1";
+        List<String> a = new ArrayList<>(java.util.Arrays.asList(String.valueOf(q.actividadNumeral), q.fecha, q.operador, q.indicativo, q.banda, q.modo));
+        if (cb) {
+            a.add(q.nombre == null ? "" : q.nombre.trim().toUpperCase(java.util.Locale.ROOT));
+            a.add(q.qth == null ? "" : q.qth.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        try (Cursor c = getReadableDatabase().rawQuery(sql, a.toArray(new String[0]))) { return c.moveToFirst() ? c.getString(0) : null; }
     }
 
     /** Nombre, QTH y locator de un contacto anterior con ese indicativo (datos propios, como el PC). */
@@ -510,7 +526,8 @@ final class Db extends SQLiteOpenHelper {
         int qslLlega = (int) largo(x.getOrDefault("qsl", "0"));
         String confLlega = x.getOrDefault("conf", "");
         if (fLocal >= 0 && qslLlega != 0)   // las confirmaciones solo se suman, nunca se quitan (como en el PC)
-            db.execSQL("UPDATE qsos SET qsl = COALESCE(qsl,0) | ? WHERE uuid = ?", new Object[]{qslLlega, uuid});
+            // 0.52: menos las de papel, que se marcan y se quitan a mano: ahí vale lo último
+            db.execSQL("UPDATE qsos SET qsl = (COALESCE(qsl,0) & ~?) | ? WHERE uuid = ?", new Object[]{(qslLlega & PAPEL_TOCADO) != 0 ? PAPEL_ENV | PAPEL_REC : 0, qslLlega, uuid});
         if (fLocal >= 0 && !confLlega.isEmpty())   // con quién está confirmado: solo si aquí aún no se sabe
             db.execSQL("UPDATE qsos SET conf = ? WHERE uuid = ? AND COALESCE(conf,'') = ''", new Object[]{confLlega, uuid});
         if (fLocal > f) return qslLlega != 0 || !confLlega.isEmpty();   // aquí hay algo más nuevo

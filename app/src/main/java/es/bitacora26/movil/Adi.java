@@ -32,6 +32,8 @@ final class Adi {
             campo(sb, "GRIDSQUARE", q.grid);
             campo(sb, "COMMENT", q.comentario);
             if (q.actividad != null && !q.actividad.isEmpty()) campo(sb, "MY_SOTA_REF", q.actividad);
+            if ((q.qsl & Db.PAPEL_ENV) != 0) campo(sb, "QSL_SENT", "Y");      // 0.52, como el PC (2.58): en ADIF, estas dos son las de papel
+            if ((q.qsl & Db.PAPEL_REC) != 0) campo(sb, "QSL_RCVD", "Y");
             campo(sb, "OPERATOR", q.operador);
             campo(sb, "STATION_CALLSIGN", q.operador);
             sb.append("<EOR>\n");

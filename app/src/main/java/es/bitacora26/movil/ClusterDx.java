@@ -49,6 +49,7 @@ final class ClusterDx {
         final String dx, modo, comentario, avisa, fuente, iso, pais, continente, banda;
         // Solo para los operadores de Bitácora 26 en el aire: lo que dice su ficha
         String nombre = "", qth = "", grid = "";
+        String ref = "", lugar = "";      // 0.52: POTA y SOTA: la referencia y el nombre del parque o la cima (y en «grid», su locator, si se sabe)
         Aviso(long ms, long hz, String dx, String modo, String comentario, String avisa, String fuente,
               String iso, String pais, String continente, String banda) {
             this.ms = ms; this.hz = hz; this.dx = dx; this.modo = modo; this.comentario = comentario; this.avisa = avisa;
