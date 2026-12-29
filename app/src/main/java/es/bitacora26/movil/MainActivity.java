@@ -3855,6 +3855,7 @@ public class MainActivity extends Activity {
     static final String[] CL_BANDAS = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm", "CB"};
     static final String[] CL_MODOS = {"Fonía", "CW", "FT8", "FT4", "RTTY", "Otros digitales"};
     static final String[][] CL_CONTS = {{"EU", "Europa"}, {"AF", "África"}, {"AS", "Asia"}, {"NA", "N. América"}, {"SA", "S. América"}, {"OC", "Oceanía"}, {"AN", "Antártida"}};
+    static final String[] CL_PESTANAS = {"", "B26", "CBB", "URE", "DXFUN", "RBN", "POTA", "SOTA"};
     static final String[] CL_ULTIMOS = {"15 min", "30 min", "60 min", "2 horas", "Todo"};
 
     /** Continente de una entidad DXCC (la misma lista que el PC: continentes_dxcc.txt). */
@@ -4138,6 +4139,10 @@ public class MainActivity extends Activity {
         contenido.setOnClickListener(quitarMarca);
         listaCluster.setOnClickListener(quitarMarca);
         pintarCluster();
+        // 0.52: con dos pestañas más, la elegida puede quedar fuera de la vista: se lleva la tira hasta ella
+        int cual = java.util.Arrays.asList(CL_PESTANAS).indexOf(prefs.getString("clPest", ""));
+        LinearLayout tira = pestanasCluster;
+        if (cual > 0) hs.post(() -> { if (cual < tira.getChildCount()) hs.scrollTo(Math.max(0, tira.getChildAt(cual).getLeft() - dp(70)), 0); });
     }
 
     private static String nombrePestana(String id) {
@@ -4190,7 +4195,7 @@ public class MainActivity extends Activity {
 
         // Pestañas con su punto (verde = conectado) y el número de avisos
         pestanasCluster.removeAllViews();
-        for (String id : new String[]{"", "B26", "CBB", "URE", "DXFUN", "RBN", "POTA", "SOTA"}) {
+        for (String id : CL_PESTANAS) {
             String nom = nombrePestana(id);
             Integer n = cuenta.get(id.isEmpty() ? "" : nom);
             if (id.equals("B26")) n = (n == null ? 0 : n) + (cuenta.get("Cluster CB") == null ? 0 : cuenta.get("Cluster CB"));
