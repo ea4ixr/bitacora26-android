@@ -28,6 +28,8 @@ final class RigDirecto implements RigCat {
             PM_RITON = 0x20000, PM_RITOFF = 0x40000, PM_XITON = 0x80000, PM_XITOFF = 0x100000,
             PM_RX = 0x200000, PM_TX = 0x400000, PM_CW_U = 0x800000, PM_CW_L = 0x1000000, PM_SSB_U = 0x2000000,
             PM_SSB_L = 0x4000000, PM_DIG_U = 0x8000000, PM_DIG_L = 0x10000000, PM_AM = 0x20000000, PM_FM = 0x40000000;
+    /** 0.53: la voz digital de Yaesu. Como en el PC: no es de OmniRig, solo se usa dentro de la app. */
+    static final int PM_C4FM = 0x40000001;
     static final int PM_PARAM_RITOFFSET = 0x20;
 
     enum Familia { KENWOOD, YAESU, ICOM, YAESU_817, YAESU_ESTADO }
@@ -912,7 +914,9 @@ final class RigDirecto implements RigCat {
     private static int modoYaesu(char c) {
         return switch (Character.toUpperCase(c)) {
             case '1' -> PM_SSB_L; case '2' -> PM_SSB_U; case '3' -> PM_CW_U; case '4', 'B' -> PM_FM; case '5', 'D' -> PM_AM;
-            case '6', '8' -> PM_DIG_L; case '7' -> PM_CW_L; case '9', 'C', 'A', 'F' -> PM_DIG_U; default -> 0;
+            case '6', '8' -> PM_DIG_L; case '7' -> PM_CW_L; case '9', 'C', 'A', 'F' -> PM_DIG_U;
+            case 'H', 'I' -> PM_C4FM;   // 0.53: FTX-1, C4FM-DN y C4FM-VW (las demás Yaesu no usan esas letras)
+            default -> 0;
         };
     }
 

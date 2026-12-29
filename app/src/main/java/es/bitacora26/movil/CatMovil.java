@@ -257,6 +257,7 @@ final class CatMovil {
         if (pm == RigDirecto.PM_SSB_U || pm == RigDirecto.PM_SSB_L) return pm == RigDirecto.PM_SSB_U ? "USB" : "LSB";
         if (pm == RigDirecto.PM_CW_U || pm == RigDirecto.PM_CW_L) return "CW";
         if (pm == RigDirecto.PM_FM) return "FM";
+        if (pm == RigDirecto.PM_C4FM) return "C4FM";   // 0.53
         if (pm == RigDirecto.PM_AM) return "AM";
         if (pm == RigDirecto.PM_DIG_U || pm == RigDirecto.PM_DIG_L) return "DIGI";
         return "";
