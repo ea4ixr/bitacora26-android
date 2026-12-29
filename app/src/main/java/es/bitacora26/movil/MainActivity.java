@@ -3071,6 +3071,7 @@ public class MainActivity extends Activity {
                 String[] w = x.mensaje().trim().split("\s+");
                 if (w.length < 2 || !w[0].replace("<", "").replace(">", "").equals(yo)) continue;
                 String de = QsoMovil.emisorDe(x.mensaje().trim());
+                if (!de.isEmpty() && QsoMovil.guardadoEnSesion(de) && QsoMovil.empiezaContacto(x.mensaje().trim())) QsoMovil.vuelveALlamar(de);   // 0.52
                 if (de.isEmpty() || QsoMovil.guardadoEnSesion(de)) continue;
                 synchronized (digLlaman) { digLlaman.remove(de); digLlaman.put(de, new Object[]{de, inicio, x.snr(), x.frecuencia(), x.mensaje().trim(), m}); }
             }

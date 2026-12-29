@@ -109,6 +109,11 @@ final class QsoMovil {
         synchronized (registro) { Object[] g = registro.get(quien); return g != null && ((boolean[]) g[2])[0]; }
     }
 
+    /** 0.52: ya estaba en Mi LOG y me llama otra vez (en otra banda, por ejemplo): vuelve a salir en «Me llaman». */
+    static void vuelveALlamar(String quien) {
+        synchronized (registro) { Object[] g = registro.get(quien); if (g != null) ((boolean[]) g[2])[0] = false; }
+    }
+
     private static final Ft8Mensaje codificador = new Ft8Mensaje();
     private static EmisorDigitales emisor;
     private static String cacheTexto;
@@ -314,7 +319,27 @@ final class QsoMovil {
         return 1;
     }
 
-    private static void nuevoContacto() { qsoInicio = 0; rstRecibido = ""; qsoGuardado = false; cqSeguidos = 0; envie73 = false; }
+    /**
+     * 0.52 (Javier, 29-dic-2026; como el PC 2.64): ¿con ese mensaje empieza un contacto? Un CQ, su locator o su informe, sí.
+     * Su R-informe, RR73 o 73 son del que ya se estaba haciendo.
+     */
+    static boolean empiezaContacto(String msg) {
+        if (!mencionaMiIndicativo(msg)) return true;
+        String[] w = msg.trim().split("\\s+");
+        for (int i = 2; i < w.length; i++) if (w[i].matches("R|RRR|RR73|73|R[+-][0-9]{2}")) return false;
+        return true;
+    }
+
+    /** 0.52: banda y modo en los que va el contacto elegido, y los que tenía al empezarlo. */
+    private static String dondeVa() {
+        long hz = CatMovil.frecuencia();
+        return (hz > 0 ? Frecuencia.banda(hz / 1_000_000.0) : "") + " " + modo.get();
+    }
+    private static String dxDonde = "";
+    /** 0.52: se llama otra vez a la del contacto de antes, en la misma banda, y aún no ha contestado: si llega un RR73 o un 73 suyo, todavía es el final del de antes. */
+    private static boolean trasOtroIgual;
+
+    private static void nuevoContacto() { trasOtroIgual = false; qsoInicio = 0; rstRecibido = ""; qsoGuardado = false; cqSeguidos = 0; envie73 = false; }
     /** 0.40: ya he enviado mi 73 en este contacto. */
     static volatile boolean envie73 = false;
 
@@ -328,7 +353,14 @@ final class QsoMovil {
         if (quien.equals(miIndicativo)) return "Ese mensaje es tuyo.";
         accionUsuario();
         boolean otro = !quien.equals(dx);
-        if (otro) nuevoContacto();
+        // 0.52: la misma estación otra vez (en otra banda, o más tarde) es otro contacto. Si no se empezaba de cero, el segundo no se guardaba
+        boolean aqui = dondeVa().equals(dxDonde);
+        if (otro || (qsoGuardado || !aqui) && empiezaContacto(msg)) {
+            boolean detras = !otro && qsoGuardado && aqui && !mencionaMiIndicativo(msg);
+            nuevoContacto();
+            trasOtroIgual = detras;
+        }
+        dxDonde = dondeVa();
         dx = quien;
         String g = gridDe(msg);
         if (!g.isEmpty() || otro) dxGrid = g;
@@ -377,6 +409,15 @@ final class QsoMovil {
         }
         String motivo = motivoNoTransmitir();
         if (motivo != null) { txActivo = false; estado = motivo; return motivo; }
+        // 0.52: el anterior con esta estación ya está en Mi LOG (o se empezó en otra banda), y se le llama o se le contesta de nuevo sin volver a tocarla: es otro contacto
+        if (!txActivo && !dx.isEmpty() && sel < 3 && (qsoGuardado || !dondeVa().equals(dxDonde))) {
+            String suyo = sel == 2 ? rstRecibido : "";      // Tx3: su informe acaba de llegar
+            boolean detras = sel == 0 && qsoGuardado && dondeVa().equals(dxDonde);
+            nuevoContacto();
+            trasOtroIgual = detras;
+            rstRecibido = suyo;
+            dxDonde = dondeVa();
+        }
         txActivo = true;
         cqSeguidos = 0;
         CatMovil.aDatosSinMoverse();   // FT8 en DATA (Javier: «tiene que estar en data»)
@@ -495,6 +536,10 @@ final class QsoMovil {
             if (!de.equals(dx)) continue;
             anotar(de, inicio, msg, "RX", x.snr(), x.frecuencia(), m);   // 0.38: registro de la sesión (solo lo que me manda a mí)
             alCambiar.run();
+            if (trasOtroIgual) {      // 0.52: lo primero que dice desde que se le llama otra vez. Si es el final del de antes, ese ya está en Mi LOG: no se guarda dos veces
+                trasOtroIgual = false;
+                if (!empiezaContacto(msg) && (qsoInicio == 0 || msg.endsWith(" RR73") || msg.endsWith(" RRR") || msg.endsWith(" 73"))) qsoGuardado = true;
+            }
             if (qsoInicio == 0) qsoInicio = inicio;
             if (!auto) continue;
             int paso = pasoSiguiente(msg);
