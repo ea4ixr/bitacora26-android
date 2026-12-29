@@ -666,7 +666,7 @@ final class RigDirecto implements RigCat {
                     int otra = unByte(0xF7);
                     if (otra < 0 || transmite817(otra) != transmite817(b)) b = -1;
                 }
-                if (b >= 0) tx = transmite817(b);
+                if (b >= 0) { if (tx && !transmite817(b)) yaRecibe(); else tx = transmite817(b); }
                 if (soltando) {      // 0.52: se le ha dicho que deje de transmitir: se le repite hasta que lo haga
                     sinF7 = b >= 0 ? 0 : sinF7 + 1;
                     if (b >= 0 && !tx || sinF7 > 12) soltando = false;      // ya recibe; o no contesta a esa pregunta y no hay forma de saberlo
@@ -708,9 +708,21 @@ final class RigDirecto implements RigCat {
         cinco(0, 0, 0, 0, 0x88);
         soltarMs = System.currentTimeMillis();
         for (int i = 0; i < 3 && soltando; i++) {
-            if (haSoltado()) { tx = false; soltando = false; pideTxMs = 0; }
+            if (haSoltado()) { yaRecibe(); soltando = false; }
             else mandarSoltar();
         }      // si aún no ha soltado (o no contesta), lo sigue mirando y repitiendo la lectura de siempre
+    }
+
+    /**
+     * Ha dejado de transmitir. Si se perdió algún byte, a la emisora le queda una orden a medias y lo siguiente le llegaría corrido (cuatro ceros y un 03
+     * serían «bloquear el dial»). Con un silencio de más de 200 ms tira lo que tenga a medias.
+     */
+    private void yaRecibe() {
+        synchronized (cerrojoViejo) {
+            try { Thread.sleep(260); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            tx = false;
+            pideTxMs = 0;
+        }
     }
 
     private void mandarSoltar() {
