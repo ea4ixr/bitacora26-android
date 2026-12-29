@@ -271,7 +271,10 @@ final class CatMovil {
     }
 
     static String ponerFrecuencia(long hz) {
-        if (rig != null && hz > topeHz(modelo)) return "La " + modeloCorto(modelo) + " no llega a " + Frecuencia.banda(hz / 1_000_000.0) + ": no se le ha mandado nada.";      // 0.52
+        if (rig != null && hz > topeHz(modelo)) {      // 0.52
+            String b = Frecuencia.banda(hz / 1_000_000.0);
+            return "La " + modeloCorto(modelo) + " no llega a " + (b == null ? hz / 1_000_000 + " MHz" : b) + ": no se le ha mandado nada.";
+        }
         return poner("Freq", (int) hz);
     }
 

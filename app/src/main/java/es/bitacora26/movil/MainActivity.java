@@ -888,12 +888,13 @@ public class MainActivity extends Activity {
             String malInd = errorIndicativo(i, cb);
             if (malInd != null) { ind.setError(malInd); return; }
             if (operador().isEmpty()) { pedirIndicativo(false); return; }
+            String bandaAhora = cb ? "CB" : bandaSel;      // 0.52: la que está marcada al guardar (hasta la 0.51, la que había al abrir la pantalla)
             String ft = frec.getText().toString().trim();
             double fm = Frecuencia.mhz(ft);
             if (!ft.isEmpty() && Double.isNaN(fm)) { frec.setError("Frecuencia no válida (ejemplo: 7.105)"); return; }
             if (!ft.isEmpty()) {
                 String bf = Frecuencia.banda(fm);
-                if (bf == null || !bf.equals(banda)) { frec.setError("Esa frecuencia no es de la banda " + banda); return; }
+                if (bf == null || !bf.equals(bandaAhora)) { frec.setError("Esa frecuencia no es de la banda " + bandaAhora); return; }
             }
             Db.Qso q = new Db.Qso();
             q.indicativo = i;
@@ -901,7 +902,7 @@ public class MainActivity extends Activity {
             // Hora del momento de guardar, siempre en UTC
             q.fecha = ahoraUtc("dd/MM/yyyy");
             q.hora = ahoraUtc("HH:mm");
-            q.banda = banda;
+            q.banda = bandaAhora;
             q.modo = modoSel;
             q.rstS = rs.getText().toString().trim();
             q.rstR = rr.getText().toString().trim();
