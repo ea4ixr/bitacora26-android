@@ -58,7 +58,7 @@ final class AvionesMovil {
     // «static»: siguen aunque Android rehaga la pantalla al girar el móvil
     private static final Trafico trafico = new Trafico(PANTALLA, () -> { if (actual != null) actual.latido(false); });
     private static double[] vista = null;      // {lat, lon, zoom}
-    private static boolean aCasa = false;      // al volver a pintar, empezar donde está
+    static boolean aCasa = false;      // al volver a pintar, empezar donde está
     private static int elegidoHex = -1;
     private static boolean seguir = false;
     private static boolean listo = false;      // compañías, tipos de avión y aeropuertos, leídos
@@ -148,7 +148,7 @@ final class AvionesMovil {
         bs.addView(boton("+", "Acercar", v -> mapa.getController().zoomIn()));
         bs.addView(boton("−", "Alejar", v -> mapa.getController().zoomOut()));
         bs.addView(boton("⌂", "Volver a donde estás", v -> { double[] y = SatelitesMovil.donde(prefs); if (y == null) Toast.makeText(a, "Pon tu locator en Más → Mi locator, o pulsa GPS.", Toast.LENGTH_LONG).show(); else mirar(y[0], y[1], 8); }));
-        Button gps = boton("GPS", "Dónde estoy ahora", v -> { aCasa = true; a.usarGps(); });
+        Button gps = boton("GPS", "Dónde estoy ahora", v -> a.usarGps());
         gps.setTextSize(11);
         bs.addView(gps);
         FrameLayout.LayoutParams pb = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.TOP);

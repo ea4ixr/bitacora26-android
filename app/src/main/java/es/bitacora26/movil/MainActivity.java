@@ -2994,7 +2994,7 @@ public class MainActivity extends Activity {
         if (codigo == SatelitesMovil.PERMISO_SITIO && satelites != null) {      // 0.54
             boolean si = false;
             for (int r : respuestas) si |= r == android.content.pm.PackageManager.PERMISSION_GRANTED;
-            if (si) satelites.usarGps(); else Toast.makeText(this, "Sin ese permiso, se usa tu locator.", Toast.LENGTH_LONG).show();
+            if (si) ui.post(() -> satelites.usarGps()); else Toast.makeText(this, "Sin ese permiso, se usa tu locator.", Toast.LENGTH_LONG).show();
         }
     }
 

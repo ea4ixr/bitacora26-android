@@ -189,6 +189,7 @@ final class SatelitesMovil implements SensorEventListener {
     private void ponerSitio(Location l) {
         dejarDeBuscarSitio();
         prefs.edit().putString("satSitio", l.getLatitude() + ";" + l.getLongitude() + ";" + System.currentTimeMillis()).apply();
+        AvionesMovil.aCasa = true;      // 0.55: el mapa de aviones, a donde está
         a.mostrar("AIRE");
     }
 
