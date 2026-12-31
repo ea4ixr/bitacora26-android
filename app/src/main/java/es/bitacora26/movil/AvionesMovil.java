@@ -58,6 +58,7 @@ final class AvionesMovil {
     // «static»: siguen aunque Android rehaga la pantalla al girar el móvil
     private static final Trafico trafico = new Trafico(PANTALLA, () -> { if (actual != null) actual.latido(false); });
     private static double[] vista = null;      // {lat, lon, zoom}
+    private static boolean aCasa = false;      // al volver a pintar, empezar donde está
     private static int elegidoHex = -1;
     private static boolean seguir = false;
     private static boolean listo = false;      // compañías, tipos de avión y aeropuertos, leídos
@@ -135,7 +136,8 @@ final class AvionesMovil {
         mapa.setTilesScaledToDpi(true);
         mapa.setMinZoomLevel(4.0);
         mapa.setMaxZoomLevel(15.0);
-        if (vista == null) vista = yo != null ? new double[]{yo[0], yo[1], 8} : new double[]{40.2, -3.7, 6};
+        if (vista == null || aCasa && yo != null) vista = yo != null ? new double[]{yo[0], yo[1], 8} : new double[]{40.2, -3.7, 6};
+        aCasa = false;
         mapa.getController().setZoom(vista[2]);
         mapa.getController().setCenter(new GeoPoint(vista[0], vista[1]));
         capa = new Capa(a.getResources().getDisplayMetrics().density, yo);
@@ -146,7 +148,7 @@ final class AvionesMovil {
         bs.addView(boton("+", "Acercar", v -> mapa.getController().zoomIn()));
         bs.addView(boton("−", "Alejar", v -> mapa.getController().zoomOut()));
         bs.addView(boton("⌂", "Volver a donde estás", v -> { double[] y = SatelitesMovil.donde(prefs); if (y == null) Toast.makeText(a, "Pon tu locator en Más → Mi locator, o pulsa GPS.", Toast.LENGTH_LONG).show(); else mirar(y[0], y[1], 8); }));
-        Button gps = boton("GPS", "Dónde estoy ahora", v -> { vista = null; Toast.makeText(a, "Buscando dónde estás…", Toast.LENGTH_SHORT).show(); a.usarGps(); });
+        Button gps = boton("GPS", "Dónde estoy ahora", v -> { aCasa = true; a.usarGps(); });
         gps.setTextSize(11);
         bs.addView(gps);
         FrameLayout.LayoutParams pb = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.TOP);

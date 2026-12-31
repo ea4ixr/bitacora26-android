@@ -112,6 +112,7 @@ final class SatelitesMovil implements SensorEventListener {
 
     /** Se va a otra pantalla. */
     void salir() {
+        dejarDeBuscarSitio();
         if (!dentro) return;
         dentro = false;
         parar();
@@ -344,7 +345,7 @@ final class SatelitesMovil implements SensorEventListener {
     private static String cuenta(long ms) { long s = Math.max(0, ms) / 1000; return s < 3600 ? String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60) : dura(ms); }
     private static String mhz(long hz, int cifras) { return String.format(Locale.US, "%." + cifras + "f", hz / 1e6); }
 
-    private void decir(String t, int color) { if (estado != null) { estado.setText(t); estado.setTextColor(color); } }
+    private void decir(String t, int color) { if (!dentro) Toast.makeText(a, t, Toast.LENGTH_LONG).show(); else if (estado != null) { estado.setText(t); estado.setTextColor(color); } }      // desde el mapa de aviones, en un aviso
 
     // ------------------------------------------------------------------ un pase
     private void abrir(Fila f, int que) {
