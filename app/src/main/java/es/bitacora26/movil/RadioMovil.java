@@ -133,7 +133,7 @@ final class RadioMovil {
         if (!activa) return;
         if (puente != null && !puente.directa().isEmpty() && !directa) { directa = true; url = puente.directa(); abrir(); return; }
         String f = puente == null || preparada ? "" : puente.fallo();
-        if (f.matches("contesta 4.*|contesta con una página.*|la dirección.*|la lista.*|da vueltas.*")) { parar(); fallo = "No se puede oír: " + f + "."; cambia(); }      // probar otra vez no lo arregla
+        if (f.matches("contesta 4.*|contesta con una página.*|la dirección.*|la lista.*|da vueltas.*")) { parar(); fallo = "No se puede oír: " + (f.startsWith("contesta 4") ? "la emisora ya no está en esa dirección (" + f + ")" : f) + "."; cambia(); }      // probar otra vez no lo arregla
         else if (!f.isEmpty()) otraVez(f);
         else cambia();      // ha cambiado el título de lo que suena
     }
