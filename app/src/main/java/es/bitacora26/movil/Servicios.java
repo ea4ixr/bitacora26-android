@@ -181,6 +181,10 @@ final class Servicios {
         campo.accept("STATION_CALLSIGN", estacion);
         if (q.operador != null && !q.operador.isEmpty() && !q.operador.equals(estacion)) campo.accept("OPERATOR", q.operador);
         campo.accept("MY_GRIDSQUARE", miGrid);
+        // 0.54, como el PC: por un satélite hay que decirlo, o se toma por un contacto directo. Las demás vías, como el comentario, no se mandan
+        if (Via.tipo(q.via).equals(Via.SATELITE) && !Via.nombre(q.via).isEmpty())
+            for (java.util.Map.Entry<String, String> e : Via.campos(q.via, q.freq, q.freqRx, q.banda).entrySet())
+                if (!e.getKey().startsWith("APP_")) campo.accept(e.getKey(), e.getKey().equals("BAND_RX") ? e.getValue().toLowerCase(Locale.ROOT) : e.getValue());
         if (extra != null) sb.append(extra);
         return sb.toString();
     }

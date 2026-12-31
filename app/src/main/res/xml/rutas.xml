@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="exportar" path="exportar/" />
+    <external-files-path name="sstv" path="SSTV/" />
+    <files-path name="sstv2" path="SSTV/" />
 </paths>

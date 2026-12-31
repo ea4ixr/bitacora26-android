@@ -27,6 +27,7 @@ final class Db extends SQLiteOpenHelper {
         int qsl;
         String freq;   // frecuencia como en el PC: «7,105,000» (MHz, con los miles de Hz)
         String conf;
+        String via, freqRx;   // 0.54 (PC 2.66 y 2.67): por dónde fue (ver Via) y, por un satélite, la frecuencia en la que se ha escuchado
         boolean confirmado() { return (qsl & (2 | 4 | 8 | 16 | 32 | PAPEL_REC)) != 0 || (conf != null && !conf.isEmpty()); }      // 0.52: con su tarjeta en la mano, también
     }
 
@@ -39,14 +40,14 @@ final class Db extends SQLiteOpenHelper {
         int contactos;
     }
 
-    Db(Context c) { super(c, "bitacora26_movil.db", null, 7); }
+    Db(Context c) { super(c, "bitacora26_movil.db", null, 8); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE qsos (id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT, indicativo TEXT, fecha TEXT, hora TEXT, "
                 + "banda TEXT, modo TEXT, rst_s TEXT, rst_r TEXT, nombre TEXT, qth TEXT, grid TEXT, comentario TEXT, "
                 + "actividad_numeral INTEGER DEFAULT 0, actividad TEXT DEFAULT '', operador TEXT, creado INTEGER)");
         db.execSQL("CREATE TABLE actividades (numeral INTEGER PRIMARY KEY, nombre TEXT, uuid TEXT, creado INTEGER)");
-        onUpgrade(db, 1, 7);
+        onUpgrade(db, 1, 8);
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int antes, int ahora) {
@@ -73,6 +74,10 @@ final class Db extends SQLiteOpenHelper {
         if (antes < 6) db.execSQL("CREATE TABLE IF NOT EXISTS cola_pares (id INTEGER PRIMARY KEY AUTOINCREMENT, linea TEXT, dev TEXT)");
         // Todos los datos de cada actividad (tipo, puntos, umbrales...), para devolverlos enteros al PC al cambiarle el nombre
         if (antes < 7) db.execSQL("ALTER TABLE actividades ADD COLUMN datos TEXT DEFAULT ''");
+        if (antes < 8) {      // 0.54: la vía y la frecuencia de escucha
+            db.execSQL("ALTER TABLE qsos ADD COLUMN via TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE qsos ADD COLUMN freq_rx TEXT DEFAULT ''");
+        }
     }
 
     static String nuevoUuid() { return UUID.randomUUID().toString().replace("-", ""); }
@@ -93,6 +98,8 @@ final class Db extends SQLiteOpenHelper {
         v.put("qth", q.qth);
         v.put("grid", q.grid);
         v.put("freq", q.freq == null ? "" : q.freq);
+        v.put("freq_rx", q.freqRx == null ? "" : q.freqRx);
+        v.put("via", Via.limpia(q.via));
         v.put("comentario", q.comentario);
         v.put("actividad_numeral", q.actividadNumeral);
         v.put("actividad", q.actividad == null ? "" : q.actividad);
@@ -121,7 +128,7 @@ final class Db extends SQLiteOpenHelper {
     }
 
     private static final String CAMPOS = "id, uuid, indicativo, fecha, hora, banda, modo, rst_s, rst_r, nombre, qth, grid, "
-            + "comentario, actividad_numeral, actividad, operador, COALESCE(qsl,0), COALESCE(conf,''), COALESCE(freq,'')";
+            + "comentario, actividad_numeral, actividad, operador, COALESCE(qsl,0), COALESCE(conf,''), COALESCE(freq,''), COALESCE(via,''), COALESCE(freq_rx,'')";
     // Los más recientes primero: por fecha y hora (UTC), para que lo que llega del PC salga en su sitio
     private static final String ORDEN = " ORDER BY substr(fecha,7,4) DESC, substr(fecha,4,2) DESC, substr(fecha,1,2) DESC, hora DESC, id DESC";
 
@@ -151,8 +158,8 @@ final class Db extends SQLiteOpenHelper {
         else if ("ACT".equals(periodo)) { w.append(" AND actividad_numeral = ?"); a.add(String.valueOf(actividad)); }
         if (texto != null && !texto.trim().isEmpty()) {
             String t = "%" + texto.trim().toUpperCase(java.util.Locale.ROOT) + "%";
-            w.append(" AND (indicativo LIKE ? OR nombre LIKE ? OR qth LIKE ?)");
-            a.add(t); a.add(t); a.add(t);
+            w.append(" AND (indicativo LIKE ? OR nombre LIKE ? OR qth LIKE ? OR via LIKE ?)");
+            a.add(t); a.add(t); a.add(t); a.add(t);
         }
         List<Qso> r = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT " + CAMPOS + " FROM qsos WHERE " + w + ORDEN + " LIMIT " + limite, a.toArray(new String[0]))) {
@@ -182,7 +189,7 @@ final class Db extends SQLiteOpenHelper {
         q.id = c.getLong(0); q.uuid = c.getString(1); q.indicativo = c.getString(2); q.fecha = c.getString(3); q.hora = c.getString(4);
         q.banda = c.getString(5); q.modo = c.getString(6); q.rstS = c.getString(7); q.rstR = c.getString(8); q.nombre = c.getString(9);
         q.qth = c.getString(10); q.grid = c.getString(11); q.comentario = c.getString(12); q.actividadNumeral = c.getInt(13);
-        q.actividad = c.getString(14); q.operador = c.getString(15); q.qsl = c.getInt(16); q.conf = c.getString(17); q.freq = c.getString(18);
+        q.actividad = c.getString(14); q.operador = c.getString(15); q.qsl = c.getInt(16); q.conf = c.getString(17); q.freq = c.getString(18); q.via = c.getString(19); q.freqRx = c.getString(20);
         return q;
     }
 
@@ -540,6 +547,7 @@ final class Db extends SQLiteOpenHelper {
             c.put("rst_s", x.getOrDefault("rsts", ""));
             c.put("rst_r", x.getOrDefault("rstr", ""));
             c.put("comentario", x.getOrDefault("com", ""));
+            if (x.containsKey("via")) c.put("via", Via.limpia(x.get("via")));
             c.put("f", f);
             db.update("qsos", c, "uuid = ?", new String[]{uuid});
             return true;
@@ -556,6 +564,8 @@ final class Db extends SQLiteOpenHelper {
         v.put("qth", x.getOrDefault("qth", ""));
         v.put("grid", x.getOrDefault("grid", ""));
         v.put("freq", x.getOrDefault("ftx", ""));
+        v.put("freq_rx", x.getOrDefault("frx", ""));
+        if (x.containsKey("via")) v.put("via", Via.limpia(x.get("via")));   // 0.54: si no viene (un móvil sin actualizar no la manda), se queda la que hay
         v.put("comentario", x.getOrDefault("com", ""));
         String act = x.getOrDefault("act", "");
         v.put("act_uuid", act);

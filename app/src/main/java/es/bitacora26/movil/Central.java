@@ -338,10 +338,11 @@ final class Central {
             if (q.uuid == null) continue;
             SortedMap<String, String> m = new TreeMap<>();
             m.put("fecha", q.fecha); m.put("hora", q.hora); m.put("ind", q.indicativo); m.put("banda", q.banda); m.put("modo", q.modo);
-            m.put("ftx", nz(q.freq)); m.put("frx", nz(q.freq)); m.put("rsts", nz(q.rstS)); m.put("rstr", nz(q.rstR)); m.put("nom", nz(q.nombre));
+            m.put("ftx", nz(q.freq)); m.put("frx", nz(q.freqRx).isEmpty() ? nz(q.freq) : q.freqRx); m.put("rsts", nz(q.rstS)); m.put("rstr", nz(q.rstR)); m.put("nom", nz(q.nombre));
             m.put("qth", nz(q.qth)); m.put("grid", nz(q.grid)); m.put("est", nz(q.operador));
             m.put("act", nz(db.uuidActividad(q.actividadNumeral)));
             if (q.comentario != null && !q.comentario.isEmpty()) m.put("com", q.comentario);
+            if (!Via.limpia(q.via).isEmpty()) m.put("via", Via.limpia(q.via));      // 0.54
             if (q.qsl != 0) m.put("qsl", String.valueOf(q.qsl));
             if (q.conf != null && !q.conf.isEmpty()) m.put("conf", q.conf);
             r.add(linea("QSO", q.uuid, Nube.codificar(m), op));

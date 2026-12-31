@@ -31,6 +31,7 @@ final class Adi {
             campo(sb, "QTH", q.qth);
             campo(sb, "GRIDSQUARE", q.grid);
             campo(sb, "COMMENT", q.comentario);
+            for (java.util.Map.Entry<String, String> e : Via.campos(q.via, q.freq, q.freqRx, q.banda).entrySet()) campo(sb, e.getKey(), e.getValue());      // 0.54
             if (q.actividad != null && !q.actividad.isEmpty()) campo(sb, "MY_SOTA_REF", q.actividad);
             if ((q.qsl & Db.PAPEL_ENV) != 0) campo(sb, "QSL_SENT", "Y");      // 0.52, como el PC (2.58): en ADIF, estas dos son las de papel
             if ((q.qsl & Db.PAPEL_REC) != 0) campo(sb, "QSL_RCVD", "Y");

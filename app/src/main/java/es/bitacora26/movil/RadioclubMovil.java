@@ -1222,13 +1222,14 @@ final class RadioclubMovil extends SQLiteOpenHelper {
         m.put("op", q.operador == null ? "" : q.operador);
         m.put("fecha", q.fecha); m.put("hora", q.hora); m.put("ind", q.indicativo);
         m.put("banda", q.banda); m.put("modo", q.modo);
-        m.put("ftx", q.freq == null ? "" : q.freq); m.put("frx", "");
+        m.put("ftx", q.freq == null ? "" : q.freq); m.put("frx", q.freqRx == null ? "" : q.freqRx);
         m.put("rsts", q.rstS == null ? "" : q.rstS); m.put("rstr", q.rstR == null ? "" : q.rstR);
         m.put("nom", q.nombre == null ? "" : q.nombre); m.put("qth", q.qth == null ? "" : q.qth); m.put("grid", q.grid == null ? "" : q.grid);
         m.put("puntos", ""); m.put("num", "");
         m.put("est", v(a, "indrc").isEmpty() ? (q.operador == null ? "" : q.operador) : v(a, "indrc"));
         m.put("act", actUuid);
         if (q.comentario != null && !q.comentario.isEmpty()) m.put("com", q.comentario);
+        if (!Via.limpia(q.via).isEmpty()) m.put("via", Via.limpia(q.via));      // 0.54
         return escribir("QSO", uuid, m, false);
     }
 

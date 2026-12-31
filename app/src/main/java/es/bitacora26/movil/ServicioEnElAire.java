@@ -26,6 +26,7 @@ public class ServicioEnElAire extends Service {
     /** Pone en marcha (o actualiza, o para) el servicio según lo que haya en marcha. Llamar con la app delante. */
     static void actualizar(Context c, boolean escuchando) {
         boolean cat = CatMovil.abierta();
+        escuchando |= ImagenesMovil.escuchando();      // 0.54
         Intent i = new Intent(c, ServicioEnElAire.class).putExtra("escuchando", escuchando);
         try {
             if (!cat && !escuchando) { c.stopService(i); return; }
@@ -48,7 +49,7 @@ public class ServicioEnElAire extends Service {
         Intent abrir = getPackageManager().getLaunchIntentForPackage(getPackageName());
         PendingIntent pi = PendingIntent.getActivity(this, 0, abrir, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String texto = (CatMovil.abierta() ? CatMovil.modeloCorto(CatMovil.modelo) + " conectada" : "")
-                + (escuchando ? (CatMovil.abierta() ? " · " : "") + "escuchando FT8/FT4" : "");
+                + (escuchando ? (CatMovil.abierta() ? " · " : "") + ImagenesMovil.escuchando() ? "esperando imágenes (SSTV)" : "escuchando FT8/FT4" : "");
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CANAL) : new Notification.Builder(this);
         Notification n = nb.setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Bitácora 26 en el aire").setContentText(texto)
                 .setContentIntent(pi).setOngoing(true)
