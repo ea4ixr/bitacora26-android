@@ -200,7 +200,7 @@ final class ImagenesMovil {
         Button bm = a.ficha("Micrófono del móvil", !conUsb), bu = a.ficha("Tarjeta USB", conUsb);
         bm.setOnClickListener(v -> entrada("MICRO", conUsb));
         bu.setOnClickListener(v -> { if (u == null) Toast.makeText(a, "No veo la tarjeta de sonido USB.", Toast.LENGTH_LONG).show(); else entrada("USB", !conUsb); });
-        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, a.dp(42), 3), p2 = new LinearLayout.LayoutParams(0, a.dp(42), 2);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, -2, 3), p2 = new LinearLayout.LayoutParams(0, -2, 2);      // con la letra grande del móvil, que no se corte
         p1.rightMargin = a.dp(6);
         for (Button b : new Button[]{bm, bu}) b.setTextSize(13);
         f.addView(bm, p1);

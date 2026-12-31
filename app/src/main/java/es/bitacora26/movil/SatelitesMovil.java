@@ -215,7 +215,7 @@ final class SatelitesMovil implements SensorEventListener {
         h.setTextSize(13);
         o.setOnClickListener(v -> { prefs.edit().putBoolean("satOidos", !solo).apply(); a.mostrar("AIRE"); });
         h.setOnClickListener(v -> { prefs.edit().putInt("satAltura", (minima() + 1) % ALTURAS.length).apply(); a.mostrar("AIRE"); });
-        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, a.dp(42), 1), p2 = new LinearLayout.LayoutParams(0, a.dp(42), 1);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, -2, 2), p2 = new LinearLayout.LayoutParams(0, -2, 3);      // con la letra grande del móvil, que no se corte
         p1.rightMargin = a.dp(6);
         f.addView(o, p1);
         f.addView(h, p2);
