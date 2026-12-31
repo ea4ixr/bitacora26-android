@@ -110,9 +110,9 @@ public class MainActivity extends Activity {
     // Estado del formulario de contacto
     private String bandaSel, modoSel, tipoSel;   // tipoSel: HF o CB
     private EditText campoIndicativo;            // para poner lo dictado por voz
-    // 0.54: por dónde va (ver Via): se queda puesta para el siguiente contacto, con sus frecuencias. «» = directo
-    private String viaSel = "", viaCual = "", viaTx = "", viaRx = "";
-    private boolean viaDeAntes = false;      // la vía es la del contacto anterior: si cambia la banda o el modo, este ya es directo (como en el PC)
+    // 0.54: por dónde va (ver Via): se queda puesta para el siguiente contacto, con sus frecuencias. «» = directo. Static: no se pierde si Android rehace la pantalla al girar el móvil
+    private static String viaSel = "", viaCual = "", viaTx = "", viaRx = "";
+    private static boolean viaDeAntes = false;      // la vía es la del contacto anterior: si cambia la banda o el modo, este ya es directo (como en el PC)
     // Estado de Mi LOG
     private String filtroBanda = "TODOS", filtroPeriodo = "TODO", buscaLog = "";
     private boolean filtrosAbiertos = false;
