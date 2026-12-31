@@ -1,0 +1,1169 @@
+# Códigos de la lista de emisoras de onda corta EiBi (eibispace.de) y países, en español (nombres: Unicode CLDR)
+P;ABW;AW;Aruba
+P;AFG;AF;Afganistán
+P;AFS;ZA;Sudáfrica
+P;AGL;AO;Angola
+P;AIA;AI;Anguila
+P;ALB;AL;Albania
+P;ALG;DZ;Argelia
+P;ALS;US;Alaska
+P;AMS;;Saint Paul & Amsterdam Is.
+P;AND;AD;Andorra
+P;AOE;EH;Sáhara Occidental
+P;ARG;AR;Argentina
+P;ARM;AM;Armenia
+P;ARS;SA;Arabia Saudí
+P;ASC;SH;Isla Ascensión
+P;ATA;AQ;Antártida
+P;ATG;AG;Antigua y Barbuda
+P;ATN;;Netherlands Leeward Antilles
+P;AUS;AU;Australia
+P;AUT;AT;Austria
+P;AZE;AZ;Azerbaiyán
+P;AZR;PT;Azores
+P;B;BR;Brasil
+P;BAH;BS;Bahamas
+P;BDI;BI;Burundi
+P;BEL;BE;Bélgica
+P;BEN;BJ;Benín
+P;BER;BM;Bermudas
+P;BES;BQ;Caribe neerlandés
+P;BFA;BF;Burkina Faso
+P;BGD;BD;Bangladés
+P;BHR;BH;Baréin
+P;BIH;BA;Bosnia y Herzegovina
+P;BIO;;Chagos Is.
+P;BLM;BL;San Bartolomé
+P;BLR;BY;Bielorrusia
+P;BLZ;BZ;Belice
+P;BOL;BO;Bolivia
+P;BOT;BW;Botsuana
+P;BRB;BB;Barbados
+P;BRU;BN;Brunéi
+P;BTN;BT;Bután
+P;BUL;BG;Bulgaria
+P;BVT;;Bouvet
+P;CAB;AO;Cabinda
+P;CAF;CF;República Centroafricana
+P;CAN;CA;Canadá
+P;CBG;KH;Camboya
+P;CEU;ES;Ceuta
+P;CG7;CU;Cuba
+P;CHL;CL;Chile
+P;CHN;CN;China
+P;CHR;CX;Isla de Navidad
+P;CKH;CK;Islas Cook
+P;CLA;;Clandestina
+P;CLM;CO;Colombia
+P;CLN;LK;Sri Lanka
+P;CME;CM;Camerún
+P;CNR;ES;Canarias
+P;COD;CD;República Democrática del Congo
+P;COG;CG;Congo
+P;COM;KM;Comoras
+P;CPT;;Clipperton
+P;CPV;CV;Cabo Verde
+P;CRO;;Crozet Archipelago
+P;CTI;CI;Côte d’Ivoire
+P;CTR;CR;Costa Rica
+P;CUB;CU;Cuba
+P;CUW;CW;Curazao
+P;CVA;VA;Vaticano
+P;CYM;KY;Islas Caimán
+P;CYP;CY;Chipre
+P;CZE;CZ;Chequia
+P;D;DE;Alemania
+P;DJI;DJ;Yibuti
+P;DMA;DM;Dominica
+P;DNK;DK;Dinamarca
+P;DOM;DO;República Dominicana
+P;E;ES;España
+P;EGY;EG;Egipto
+P;EQA;EC;Ecuador
+P;ERI;ER;Eritrea
+P;EST;EE;Estonia
+P;ETH;ET;Etiopía
+P;EUR;FR;Francia
+P;F;FR;Francia
+P;FIN;FI;Finlandia
+P;FJI;FJ;Fiyi
+P;FLK;FK;Islas Malvinas
+P;FRO;FO;Islas Feroe
+P;FSM;FM;Micronesia
+P;G;GB;Reino Unido
+P;GAB;GA;Gabón
+P;GEO;GE;Georgia
+P;GHA;GH;Ghana
+P;GIB;GI;Gibraltar
+P;GLP;GP;Guadalupe
+P;GMB;GM;Gambia
+P;GNB;GW;Guinea-Bisáu
+P;GNE;GQ;Guinea Ecuatorial
+P;GPG;EC;Galápagos
+P;GRC;GR;Grecia
+P;GRD;GD;Granada
+P;GRL;GL;Groenlandia
+P;GTM;GT;Guatemala
+P;GUF;GF;Guayana Francesa
+P;GUI;GN;Guinea
+P;GUM;GU;Guam
+P;GUY;GY;Guyana
+P;HKG;HK;Hong Kong
+P;HMD;HM;Islas Heard y McDonald
+P;HND;HN;Honduras
+P;HNG;HU;Hungría
+P;HOL;NL;Países Bajos
+P;HRV;HR;Croacia
+P;HTI;HT;Haití
+P;HWA;US;Hawái
+P;HWL;;Howland & Baker
+P;I;IT;Italia
+P;ICO;;Cocos
+P;IND;IN;India
+P;INS;ID;Indonesia
+P;IRL;IE;Irlanda
+P;IRN;IR;Irán
+P;IRQ;IQ;Irak
+P;ISL;IS;Islandia
+P;ISR;IL;Israel
+P;IW;;Aguas internacionales
+P;IWA;;Ogasawara
+P;J;JP;Japón
+P;JAR;;Jarvis Island
+P;JDN;;Juan de Nova
+P;JMC;JM;Jamaica
+P;JMY;;Jan Mayen
+P;JON;;Johnston Island
+P;JOR;JO;Jordania
+P;JUF;CL;Chile
+P;KAL;RU;Kaliningrado
+P;KAZ;KZ;Kazajistán
+P;KEN;KE;Kenia
+P;KER;;Kerguelen
+P;KGZ;KG;Kirguistán
+P;KIR;KI;Kiribati
+P;KNA;KN;San Cristóbal y Nieves
+P;KOR;KR;Corea del Sur
+P;KOS;XK;Kosovo
+P;KRE;KP;Corea del Norte
+P;KWT;KW;Kuwait
+P;LAO;LA;Laos
+P;LBN;LB;Líbano
+P;LBR;LR;Liberia
+P;LBY;LY;Libia
+P;LCA;LC;Santa Lucía
+P;LIE;LI;Liechtenstein
+P;LSO;LS;Lesoto
+P;LTU;LT;Lituania
+P;LUX;LU;Luxemburgo
+P;LVA;LV;Letonia
+P;MAC;MO;Macao
+P;MAF;MF;San Martín
+P;MAU;MU;Mauricio
+P;MCO;MC;Mónaco
+P;MDA;MD;Moldavia
+P;MDG;MG;Madagascar
+P;MDR;PT;Madeira
+P;MDW;;Midway Islands
+P;MEL;ES;Melilla
+P;MEX;MX;México
+P;MHL;MH;Islas Marshall
+P;MKD;MK;Macedonia del Norte
+P;MLA;MY;Malasia
+P;MLD;MV;Maldivas
+P;MLI;ML;Mali
+P;MLT;MT;Malta
+P;MNE;ME;Montenegro
+P;MNG;MN;Mongolia
+P;MOZ;MZ;Mozambique
+P;MRA;MP;Islas Marianas del Norte
+P;MRC;MA;Marruecos
+P;MRN;;Marion & Prince Edward Islands
+P;MRT;MQ;Martinica
+P;MSR;MS;Montserrat
+P;MTN;MR;Mauritania
+P;MWI;MW;Malaui
+P;MYA;MM;Myanmar (Birmania)
+P;MYT;YT;Mayotte
+P;NCG;NI;Nicaragua
+P;NCL;NC;Nueva Caledonia
+P;NFK;NF;Isla Norfolk
+P;NGR;NE;Níger
+P;NIG;NG;Nigeria
+P;NIU;NU;Niue
+P;NMB;NA;Namibia
+P;NOR;NO;Noruega
+P;NPL;NP;Nepal
+P;NRU;NR;Nauru
+P;NZL;NZ;Nueva Zelanda
+P;OCE;PF;Polinesia Francesa
+P;OMA;OM;Omán
+P;PAK;PK;Pakistán
+P;PAQ;CL;Isla de Pascua
+P;PHL;PH;Filipinas
+P;PHX;;Phoenix Is.
+P;PLM;;Palmyra Island
+P;PLW;PW;Palaos
+P;PNG;PG;Papúa Nueva Guinea
+P;PNR;PA;Panamá
+P;POL;PL;Polonia
+P;POR;PT;Portugal
+P;PRG;PY;Paraguay
+P;PRU;PE;Perú
+P;PRV;;Okino-Tori-Shima
+P;PSE;PS;Territorios Palestinos
+P;PTC;PN;Islas Pitcairn
+P;PTR;PR;Puerto Rico
+P;QAT;QA;Catar
+P;REU;RE;Reunión
+P;ROD;MU;Mauricio
+P;ROU;RO;Rumanía
+P;RRW;RW;Ruanda
+P;RUS;RU;Rusia
+P;S;SE;Suecia
+P;SAP;CO;Colombia
+P;SDN;SD;Sudán
+P;SEN;SN;Senegal
+P;SEY;SC;Seychelles
+P;SGA;;South Georgia Islands
+P;SHN;SH;Santa Elena
+P;SLM;SB;Islas Salomón
+P;SLV;SV;El Salvador
+P;SMA;AS;Samoa Americana
+P;SMO;WS;Samoa
+P;SMR;SM;San Marino
+P;SNG;SG;Singapur
+P;SOK;;South Orkney Islands
+P;SOM;SO;Somalia
+P;SPM;PM;San Pedro y Miquelón
+P;SRB;RS;Serbia
+P;SRL;SL;Sierra Leona
+P;SSD;SS;Sudán del Sur
+P;SSI;;South Sandwich Islands
+P;STP;ST;Santo Tomé y Príncipe
+P;SUI;CH;Suiza
+P;SUR;SR;Surinam
+P;SVB;NO;Svalbard
+P;SVK;SK;Eslovaquia
+P;SVN;SI;Eslovenia
+P;SWZ;SZ;Esuatini
+P;SXM;SX;Sint Maarten
+P;SYR;SY;Siria
+P;TCA;TC;Islas Turcas y Caicos
+P;TCD;TD;Chad
+P;TGO;TG;Togo
+P;THA;TH;Tailandia
+P;TJK;TJ;Tayikistán
+P;TKL;TK;Tokelau
+P;TKM;TM;Turkmenistán
+P;TLS;TL;Timor-Leste
+P;TON;TO;Tonga
+P;TRC;SH;Santa Elena
+P;TRD;TT;Trinidad y Tobago
+P;TUN;TN;Túnez
+P;TUR;TR;Turquía
+P;TUV;TV;Tuvalu
+P;TWN;TW;Taiwán
+P;TZA;TZ;Tanzania
+P;UAE;AE;Emiratos Árabes Unidos
+P;UGA;UG;Uganda
+P;UKR;UA;Ucrania
+P;UN;UN;Naciones Unidas
+P;URG;UY;Uruguay
+P;USA;US;Estados Unidos
+P;UZB;UZ;Uzbekistán
+P;VCT;VC;San Vicente
+P;VEN;VE;Venezuela
+P;VIR;VI;Islas Vírgenes
+P;VRG;VG;Islas Vírgenes Británicas
+P;VTN;VN;Vietnam
+P;VUT;VU;Vanuatu
+P;WAK;;Wake Island
+P;WAL;WF;Wallis y Futuna
+P;XBY;;Abyei area
+P;XGZ;;Gaza strip
+P;XSP;;Spratly Islands
+P;XUU;;Sin identificar
+P;XWB;;West Bank
+P;YEM;YE;Yemen
+P;ZMB;ZM;Zambia
+P;ZWE;ZW;Zimbabue
+I;-CW;Morse
+I;-EC;Portadora sola
+I;-HF;Datos de aviones
+I;-MX;Música
+I;-TS;Señales horarias
+I;-TY;Teletipo o datos
+I;A;Árabe
+I;AB;Abjasio
+I;AC;Achenés
+I;ACH;Achang
+I;AD;Adigué
+I;ADI;Adi
+I;AF;Afrikáans
+I;AFA;Afar
+I;AFG;Pastún y darí
+I;AH;Amárico
+I;AJ;Adja
+I;AK;Akha
+I;AKL;Aklanon
+I;AL;Albanés
+I;ALG;Árabe argelino
+I;AM;Chino min nan
+I;AMD;Tibetan Amdo
+I;AR;Armenio
+I;ARO;Arrumano
+I;ARU;Languages of Arunachal, India
+I;ASS;Asamés
+I;ASY;Assyrian
+I;ATS;Atsi
+I;AV;Avar
+I;AW;Avadhi
+I;AY;Aimara
+I;AZ;Azerbaiyano
+I;Ang;Ángelus
+I;Aud;Audiencia del Papa
+I;BAD;Badaga
+I;BAG;Bagri
+I;BAI;Bai
+I;BAJ;Bajau
+I;BAL;Balinés
+I;BAN;Banjar
+I;BAO;Baoulé
+I;BAR;Bari
+I;BAS;Baskir
+I;BAY;Bayash
+I;BB;Braj
+I;BC;Baluchi
+I;BE;Bengalí
+I;BED;Beja
+I;BEM;Bemba
+I;BET;Bete
+I;BGL;Bagheli
+I;BH;Bhili
+I;BHN;Bahnar
+I;BHT;Bhatri
+I;BI;Blin
+I;BID;Bidayuh languages
+I;BIS;Bisaya
+I;BJ;Bhoyapurí
+I;BK;Karachay-balkar
+I;BLK;Balkan Romani
+I;BLT;Balti
+I;BM;Bambara
+I;BNA;Oromo
+I;BNG;Bangala
+I;BNI;Baniua
+I;BNJ;Banjari
+I;BNT;Bantawa
+I;BNY;Banyumasan dialect of Javanese
+I;BON;Bondo
+I;BOR;Bodo
+I;BOS;Bosnio
+I;BR;Birmano
+I;BRA;Brahui
+I;BRB;Bariba
+I;BRU;Bru
+I;BSL;Bislama
+I;BT;Black Tai
+I;BTK;Batak-Toba
+I;BU;Búlgaro
+I;BUG;Buginés
+I;BUK;Bukharian
+I;BUN;Bundeli
+I;BUR;Buryat
+I;BUY;Bouyei
+I;BY;Bielorruso
+I;C;Chino cantonés
+I;C-A;Chin-Asho
+I;C-D;Chin-Daai
+I;C-F;Chin-Falam
+I;C-H;Chin-Haka
+I;C-K;Chin-Khumi
+I;C-M;Chin-Mro
+I;C-O;Chin-Thado
+I;C-T;Chin-Tidim
+I;C-Z;Chin-Zomin
+I;CA;Chino cantonés
+I;CC;Catalán
+I;CD;Chowdary
+I;CEB;Cebuano
+I;CH;Chin
+I;CHA;Cha'palaa
+I;CHE;Checheno
+I;CHG;Chhattisgarhi
+I;CHI;Chitrali
+I;CHR;Chrau
+I;CHU;Chuwabu
+I;CKM;Chakma
+I;CKW;Chokwe
+I;COF;Cofan
+I;COK;Rarotongano
+I;CR;Criollo haitiano
+I;CRU;Chru
+I;CT;Catalán
+I;CV;Chuvasio
+I;CVC;Chavacano
+I;CW;Nyanja
+I;CZ;Checo
+I;D;Alemán
+I;D-P;Lower German
+I;DA;Danés
+I;DAH;Dahayia
+I;DAO;Dao
+I;DAR;Dargva
+I;DD;Dhodiya
+I;DEC;Deccan
+I;DEG;Degar
+I;DEN;Dendi
+I;DEO;Deori
+I;DES;Desiya
+I;DH;Divehi
+I;DI;Dinka
+I;DIM;Dimasa
+I;DIT;Ditamari
+I;DO;Dogri
+I;DR;Darí
+I;DU;Dusun
+I;DUN;Dungan
+I;DY;Diula
+I;DZ;Dzongkha
+I;E;Inglés
+I;EC;Eastern Cham
+I;EGY;Egyptian Arabic
+I;EO;Esperanto
+I;ES;Estonio
+I;EWE;Ewé
+I;F;Francés
+I;FA;Feroés
+I;FI;Finés
+I;FJ;Fiyiano
+I;FON;Fon
+I;FP;Filipino
+I;FS;Persa (farsi)
+I;FT;Fiote
+I;FU;Fula
+I;FUJ;FutaJalon
+I;FUR;Fur
+I;GA;Garhwali
+I;GAG;Gagauzo
+I;GAR;Garo
+I;GD;Groenlandés
+I;GE;Georgiano
+I;GI;Gilaki
+I;GJ;Gujari
+I;GL;Gallego
+I;GM;Gamit
+I;GNG;Gurung
+I;GO;Gorontalo
+I;GON;Gondi
+I;GR;Griego
+I;GU;Guyaratí
+I;GUA;Guaraní
+I;GUN;Gungbe
+I;GUR;Gurage
+I;GZ;Geez
+I;HA;Hausa
+I;HAD;Hadiya
+I;HAR;Haryanvi
+I;HAS;Hassinya
+I;HB;Hebreo
+I;HD;Hindko
+I;HI;Hindi
+I;HIM;Himachali languages
+I;HK;Hakka
+I;HM;Hmong
+I;HMA;Hmar
+I;HMB;Hmong-Blue
+I;HMQ;Hmong
+I;HMW;Hmong-White
+I;HN;Hani
+I;HO;Ho
+I;HR;Croata
+I;HRE;Hre
+I;HU;Húngaro
+I;HUI;Hui
+I;HZ;Hazaragi
+I;I;Italiano
+I;IB;Iban
+I;IBN;Ibanag
+I;IF;Ifè
+I;IG;Igbo
+I;ILC;Ilocano
+I;ILG;Hiligaynon
+I;IN;Indonesio
+I;INU;Inuktikut
+I;IRQ;Iraqi Arabic
+I;IS;Islandés
+I;ISA;Isan
+I;ITA;Itawis
+I;J;Japonés
+I;JAI;Jaintia
+I;JEH;Jeh
+I;JG;Jingpho
+I;JOR;Jordanian Arabic
+I;JR;Jarai
+I;JU;Juba Arabic
+I;JV;Javanés
+I;K;Coreano
+I;K-G;Karen-Geba
+I;K-K;Karen-Geko
+I;K-M;Manumanaw Karen
+I;K-P;Karen-Pao
+I;K-S;Karen-Sgaw
+I;K-W;Karen-Pwo
+I;KA;Karen
+I;KAB;Kabardiano
+I;KAD;Kadazan
+I;KAL;Kalderash Romani
+I;KAM;Kambaata
+I;KAN;Canarés
+I;KAO;Kaonde
+I;KAR;Carelio
+I;KAT;Katu
+I;KAU;Kau Bru
+I;KAY;Kayan
+I;KB;Cabileño
+I;KBO;Kok Borok
+I;KC;Kachin
+I;KG;Kirguís
+I;KGU;Kalanguya
+I;KH;Jemer
+I;KHA;Kham
+I;KHM;Khmu
+I;KHR;Kharia
+I;KHS;Khasi
+I;KHT;Khota
+I;KIM;Kimwani
+I;KIN;Kinnauri
+I;KIS;Kisili
+I;KK;Kongo
+I;KKA;Kankana-ey
+I;KKN;Kukna
+I;KKU;Korku
+I;KMB;Kimbundu
+I;KMY;Kumyk
+I;KND;Khandesi
+I;KNG;Kangri
+I;KNK;Kinyarwanda y kirundi
+I;KNU;Kanuri
+I;KNY;Konyak Naga
+I;KOH;Koho
+I;KOK;Kokang Shan
+I;KOM;Komering
+I;KON;Konkani
+I;KOR;Korambar
+I;KOT;Kotokoli
+I;KOY;Koya
+I;KPK;Karakalpako
+I;KRB;Karbi
+I;KRI;Krio
+I;KRW;Kinyarwanda
+I;KRY;Karay-a
+I;KS;Cachemir
+I;KT;Kituba
+I;KTW;Kotwali
+I;KU;Kurdo
+I;KUI;Kui
+I;KUL;Kulina
+I;KUM;Kumaoni
+I;KUN;Kunama
+I;KUP;Kupia
+I;KUR;Kurukh
+I;KUT;Kutchi
+I;KUV;Kuvi
+I;KUs;Kurdo sorani
+I;KVI;Kulluvi
+I;KWA;Kwanyama
+I;KYH;Kayah
+I;KZ;Kazajo
+I;KiR;Kirundi
+I;KuA;Kurdish and Arabic
+I;KuF;Kurdish and Farsi
+I;L;Latín
+I;LA;Ladino
+I;LAD;Ladakhi
+I;LAH;Lahu
+I;LAK;Lak
+I;LAM;Lampung
+I;LAO;Lao
+I;LB;Lun Bawang
+I;LBN;Lebanon Arabic
+I;LBO;Limboo
+I;LEP;Lepcha
+I;LEZ;Lezgiano
+I;LIM;Limba
+I;LIN;Lingala
+I;LIS;Lisu
+I;LND;Lunda
+I;LNG;Lungeli Magar
+I;LO;Lomwe
+I;LOK;Lokpa
+I;LOZ;Lozi
+I;LT;Lituano
+I;LTO;Oriental Liturgy of Vatican Radio
+I;LU;Lunda
+I;LUB;Luba-lulua
+I;LUC;Luchazi
+I;LUG;Ganda
+I;LUN;Lunyaneka
+I;LUR;Lorí septentrional
+I;LUV;Luvale
+I;LV;Letón
+I;M;Chino mandarín
+I;MA;Maltés
+I;MAD;Madurés
+I;MAG;Magahi
+I;MAI;Maithili
+I;MAK;Makonde
+I;MAL;Malayálam
+I;MAM;Maay
+I;MAN;Mandingo
+I;MAO;Maorí
+I;MAR;Maratí
+I;MAS;Masái
+I;MC;Macedonio
+I;MCH;Mavchi
+I;MEI;Manipurí
+I;MEN;Mende
+I;MEW;Mewari
+I;MGA;Magar
+I;MIE;Mien
+I;MIS;Mising
+I;MKB;Minangkabau
+I;MKS;Macasar
+I;MKU;Makua
+I;ML;Malayo
+I;MLK;Malinke
+I;MLT;Malto
+I;MNA;Mina
+I;MNB;Manobo
+I;MNE;Serbio
+I;MNO;Mnong
+I;MO;Mongol
+I;MON;Mon
+I;MOO;Mossi
+I;MOR;Moro
+I;MR;Maronite
+I;MRC;Moroccan
+I;MRI;Marí
+I;MRU;Maru
+I;MSY;Malagasy
+I;MUN;Mundari
+I;MUO;Muong
+I;MUR;Murut
+I;MV;Malvi
+I;MW;Marwari
+I;MX;Macuxi
+I;MY;Maya
+I;MZ;Mizo
+I;NAG;Naga
+I;NAP;Naga Pidgin
+I;NDA;Ndau
+I;NDE;Ndebele septentrional
+I;NE;Nepalí
+I;NG;Nagpuri
+I;NGA;Ngangela
+I;NIC;Nicobari
+I;NIG;Pidgin de Nigeria
+I;NIS;Nishi
+I;NIU;Niueano
+I;NJ;Ngaju Dayak
+I;NL;Neerlandés
+I;NLA;Nga La
+I;NO;Noruego
+I;NOC;Nocte
+I;NP;Nupe
+I;NTK;Natakani
+I;NU;Nuer
+I;NUN;Nung
+I;NW;Nevarí
+I;NY;Nyanja
+I;OG;Ogan
+I;OH;Otjiherero service in Namibia
+I;OO;Oromo
+I;OR;Oriya
+I;OS;Osético
+I;OW;Oshiwambo service in Angola and Namibia
+I;P;Portugués
+I;PAL;Palaung - Pale
+I;PAS;Pasemah
+I;PED;Sotho septentrional
+I;PJ;Punyabí
+I;PO;Polaco
+I;POR;Po
+I;POT;Pothwari
+I;PS;Pastún
+I;PU;Fula
+I;Q;Quechua
+I;QQ;Qashqai
+I;R;Ruso
+I;RAD;Rade
+I;RAJ;Rajasthani
+I;RAK;Rakhine
+I;RAT;Rathivi
+I;REN;Rengao
+I;RGM;Rengma Naga
+I;RO;Rumano
+I;ROG;Roglai
+I;ROH;Rohinyá
+I;RON;Rongmei Naga
+I;RU;Rusyn
+I;RWG;Rawang
+I;Ros;Rosary session of Vatican Radio
+I;S;Español
+I;SAH;Saho
+I;SAN;Sango
+I;SAR;Sara
+I;SAS;Sasak
+I;SC;Serbocroata
+I;SCA;Scandinavian languages
+I;SD;Sindi
+I;SED;Sedang
+I;SEF;Sefardí
+I;SEN;Sena
+I;SFO;Senoufo
+I;SGA;Tsonga
+I;SGM;Ngambay
+I;SGO;Songo
+I;SGT;Sangtam
+I;SHA;Shan
+I;SHC;Sharchogpa
+I;SHE;Sheena
+I;SHK;Shiluk
+I;SHO;Shona
+I;SHP;Sherpa
+I;SHU;Árabe chadiano
+I;SHk;Shan-Khamti
+I;SI;Cingalés
+I;SID;Sidamo
+I;SIK;Sikkimese
+I;SIR;Siraiki
+I;SK;Eslovaco
+I;SLM;Pidgin de Salomón
+I;SLT;Silte
+I;SM;Samoano
+I;SMP;Sambalpuri
+I;SNK;Sánscrito
+I;SNT;Santali
+I;SO;Somalí
+I;SON;Koyraboro senni
+I;SOT;Sotho meridional
+I;SR;Serbio
+I;SRA;Soura
+I;STI;Stieng
+I;SUA;Shuar
+I;SUD;Sudanese Arabic
+I;SUM;Sumi Naga
+I;SUN;Sundanés
+I;SUR;Surgujia
+I;SUS;Sudan Service of IBRA, in SUD, BED, FUR, and TGR
+I;SV;Esloveno
+I;SWA;Swahili
+I;SWE;Sueco
+I;SWZ;Suazi
+I;T;Tailandés
+I;TAG;Tagalo
+I;TAH;Tashelhit
+I;TAL;Talysh
+I;TAM;Tamil
+I;TAU;Tausug
+I;TB;Tibetano
+I;TBL;Tboli
+I;TBS;Tabasaran
+I;TEL;Telugu
+I;TEM;Temne
+I;TFT;Tarifit
+I;TGB;Tagabawa
+I;TGK;Tangkhul
+I;TGR;Tigré
+I;TGS;Tangsa
+I;THA;Tharu Buksa
+I;TIG;Tigriña
+I;TJ;Tayiko
+I;TK;Turcomano
+I;TKL;Tagakaulo
+I;TL;Tai-Lu
+I;TM;Tamazight estándar marroquí
+I;TMG;Tamang
+I;TMJ;Tamajeq
+I;TN;Tai-Nua
+I;TNG;Tonga
+I;TO;Tongano
+I;TOK;Tokelauano
+I;TOR;Torajanese
+I;TP;Tok pisin
+I;TS;Setsuana
+I;TSA;Tsangla
+I;TSH;Tshwa
+I;TT;Tártaro
+I;TTB;Tatar-Bashkir service of Radio Liberty
+I;TU;Turco
+I;TUL;Tulu
+I;TUM;Tumbuka
+I;TUN;Tunisian Arabic
+I;TUR;Turkana
+I;TV;Tuviniano
+I;TW;Chino min nan
+I;TWI;Akan
+I;TWT;Tachawit
+I;TZ;Tamazight estándar marroquí
+I;UA;Uab Meto
+I;UD;Udmurt
+I;UI;Uigur
+I;UK;Ucraniano
+I;UM;Umbundu
+I;UR;Urdu
+I;UZ;Uzbeko
+I;V;Euskera
+I;VAD;Vadari
+I;VAR;Varli
+I;VN;Vietnamita
+I;VV;Vasavi
+I;VX;Vlax Romani
+I;Ves;Vespers
+I;Vn;Vernacular = local language
+I;W;Wólof
+I;WA;Wa
+I;WAO;Waodani
+I;WE;Wenzhou
+I;WT;White Tai
+I;WU;Chino wu
+I;XH;Xhosa
+I;YAO;Yao
+I;YER;Yerukula
+I;YI;Yi de Sichuán
+I;YK;Sakha
+I;YO;Yoruba
+I;YOL;Yolngu
+I;YUN;Dialects
+I;YZ;Yezidi program
+I;Z;Zulú
+I;ZA;Zarma
+I;ZD;Zande
+I;ZG;Zaghawa
+I;ZH;Zhuang
+I;ZWE;Languages of Zimbabwe
+Z;Af;África
+Z;Am;América
+Z;As;Asia
+Z;CAf;África central
+Z;CAm;Centroamérica
+Z;CAs;Asia central
+Z;CEu;Centroeuropa
+Z;CIS;Antigua URSS
+Z;CIn;Centro de la India
+Z;CNA;Centro de Norteamérica
+Z;COc;Centro de Oceanía
+Z;Car;Caribe
+Z;Cau;Cáucaso
+Z;EAf;Este de África
+Z;EAm;Este de América
+Z;EAs;Este de Asia
+Z;EEu;Este de Europa
+Z;EIn;Este de la India
+Z;ENA;Este de Norteamérica
+Z;ENE;Estenordeste
+Z;EOc;Este de Oceanía
+Z;ESE;Estesudeste
+Z;Eu;Europa
+Z;FE;Extremo Oriente
+Z;Glo;Todo el mundo
+Z;In;India
+Z;LAm;Latinoamérica
+Z;ME;Oriente Medio
+Z;Mic;Micronesia
+Z;NAO;Atlántico norte
+Z;NAf;Norte de África
+Z;NAm;Norteamérica
+Z;NAs;Norte de Asia
+Z;NE;Nordeste
+Z;NEu;Norte de Europa
+Z;NIn;Norte de la India
+Z;NNE;Nornordeste
+Z;NNW;Nornoroeste
+Z;NOc;Norte de Oceanía
+Z;NW;Noroeste
+Z;Oc;Oceanía
+Z;SAO;Atlántico sur
+Z;SAf;Sur de África
+Z;SAm;Sudamérica
+Z;SAs;Sur de Asia
+Z;SE;Sudeste
+Z;SEA;Sudeste asiático
+Z;SEE;Sudeste de Europa
+Z;SEu;Sur de Europa
+Z;SIn;Sur de la India
+Z;SOc;Sur de Oceanía
+Z;SSE;Sudsudeste
+Z;SSW;Sudsudoeste
+Z;SW;Sudoeste
+Z;Sib;Siberia
+Z;Tas;Mar de Tasmania
+Z;Tib;Tíbet
+Z;WAf;Oeste de África
+Z;WAm;Oeste de América
+Z;WAs;Oeste de Asia
+Z;WEu;Oeste de Europa
+Z;WIO;Índico occidental
+Z;WIn;Oeste de la India
+Z;WNA;Oeste de Norteamérica
+Z;WNW;Oestenoroeste
+Z;WOc;Oeste de Oceanía
+Z;WSW;Oestesudoeste
+N;AC;Isla de la Ascensión
+N;AD;Andorra
+N;AE;Emiratos Árabes Unidos
+N;AF;Afganistán
+N;AG;Antigua y Barbuda
+N;AI;Anguila
+N;AL;Albania
+N;AM;Armenia
+N;AO;Angola
+N;AQ;Antártida
+N;AR;Argentina
+N;AS;Samoa Americana
+N;AT;Austria
+N;AU;Australia
+N;AW;Aruba
+N;AX;Islas Aland
+N;AZ;Azerbaiyán
+N;BA;Bosnia y Herzegovina
+N;BB;Barbados
+N;BD;Bangladés
+N;BE;Bélgica
+N;BF;Burkina Faso
+N;BG;Bulgaria
+N;BH;Baréin
+N;BI;Burundi
+N;BJ;Benín
+N;BL;San Bartolomé
+N;BM;Bermudas
+N;BN;Brunéi
+N;BO;Bolivia
+N;BQ;Caribe neerlandés
+N;BR;Brasil
+N;BS;Bahamas
+N;BT;Bután
+N;BV;Isla Bouvet
+N;BW;Botsuana
+N;BY;Bielorrusia
+N;BZ;Belice
+N;CA;Canadá
+N;CC;Islas Cocos
+N;CD;República Democrática del Congo
+N;CF;República Centroafricana
+N;CG;Congo
+N;CH;Suiza
+N;CI;Côte d’Ivoire
+N;CK;Islas Cook
+N;CL;Chile
+N;CM;Camerún
+N;CN;China
+N;CO;Colombia
+N;CP;Isla Clipperton
+N;CR;Costa Rica
+N;CU;Cuba
+N;CV;Cabo Verde
+N;CW;Curazao
+N;CX;Isla de Navidad
+N;CY;Chipre
+N;CZ;Chequia
+N;DE;Alemania
+N;DG;Diego García
+N;DJ;Yibuti
+N;DK;Dinamarca
+N;DM;Dominica
+N;DO;República Dominicana
+N;DZ;Argelia
+N;EA;Ceuta y Melilla
+N;EC;Ecuador
+N;EE;Estonia
+N;EG;Egipto
+N;EH;Sáhara Occidental
+N;ER;Eritrea
+N;ES;España
+N;ET;Etiopía
+N;FI;Finlandia
+N;FJ;Fiyi
+N;FK;Islas Malvinas
+N;FM;Micronesia
+N;FO;Islas Feroe
+N;FR;Francia
+N;GA;Gabón
+N;GB;Reino Unido
+N;GD;Granada
+N;GE;Georgia
+N;GF;Guayana Francesa
+N;GG;Guernesey
+N;GH;Ghana
+N;GI;Gibraltar
+N;GL;Groenlandia
+N;GM;Gambia
+N;GN;Guinea
+N;GP;Guadalupe
+N;GQ;Guinea Ecuatorial
+N;GR;Grecia
+N;GS;Islas Georgia del Sur y Sandwich del Sur
+N;GT;Guatemala
+N;GU;Guam
+N;GW;Guinea-Bisáu
+N;GY;Guyana
+N;HK;RAE de Hong Kong (China)
+N;HM;Islas Heard y McDonald
+N;HN;Honduras
+N;HR;Croacia
+N;HT;Haití
+N;HU;Hungría
+N;IC;Canarias
+N;ID;Indonesia
+N;IE;Irlanda
+N;IL;Israel
+N;IM;Isla de Man
+N;IN;India
+N;IO;Territorio Británico del Océano Índico
+N;IQ;Irak
+N;IR;Irán
+N;IS;Islandia
+N;IT;Italia
+N;JE;Jersey
+N;JM;Jamaica
+N;JO;Jordania
+N;JP;Japón
+N;KE;Kenia
+N;KG;Kirguistán
+N;KH;Camboya
+N;KI;Kiribati
+N;KM;Comoras
+N;KN;San Cristóbal y Nieves
+N;KP;Corea del Norte
+N;KR;Corea del Sur
+N;KW;Kuwait
+N;KY;Islas Caimán
+N;KZ;Kazajistán
+N;LA;Laos
+N;LB;Líbano
+N;LC;Santa Lucía
+N;LI;Liechtenstein
+N;LK;Sri Lanka
+N;LR;Liberia
+N;LS;Lesoto
+N;LT;Lituania
+N;LU;Luxemburgo
+N;LV;Letonia
+N;LY;Libia
+N;MA;Marruecos
+N;MC;Mónaco
+N;MD;Moldavia
+N;ME;Montenegro
+N;MF;San Martín
+N;MG;Madagascar
+N;MH;Islas Marshall
+N;MK;Macedonia del Norte
+N;ML;Mali
+N;MM;Myanmar (Birmania)
+N;MN;Mongolia
+N;MO;RAE de Macao (China)
+N;MP;Islas Marianas del Norte
+N;MQ;Martinica
+N;MR;Mauritania
+N;MS;Montserrat
+N;MT;Malta
+N;MU;Mauricio
+N;MV;Maldivas
+N;MW;Malaui
+N;MX;México
+N;MY;Malasia
+N;MZ;Mozambique
+N;NA;Namibia
+N;NC;Nueva Caledonia
+N;NE;Níger
+N;NF;Isla Norfolk
+N;NG;Nigeria
+N;NI;Nicaragua
+N;NL;Países Bajos
+N;NO;Noruega
+N;NP;Nepal
+N;NR;Nauru
+N;NU;Niue
+N;NZ;Nueva Zelanda
+N;OM;Omán
+N;PA;Panamá
+N;PE;Perú
+N;PF;Polinesia Francesa
+N;PG;Papúa Nueva Guinea
+N;PH;Filipinas
+N;PK;Pakistán
+N;PL;Polonia
+N;PM;San Pedro y Miquelón
+N;PN;Islas Pitcairn
+N;PR;Puerto Rico
+N;PS;Territorios Palestinos
+N;PT;Portugal
+N;PW;Palaos
+N;PY;Paraguay
+N;QA;Catar
+N;RE;Reunión
+N;RO;Rumanía
+N;RS;Serbia
+N;RU;Rusia
+N;RW;Ruanda
+N;SA;Arabia Saudí
+N;SB;Islas Salomón
+N;SC;Seychelles
+N;SD;Sudán
+N;SE;Suecia
+N;SG;Singapur
+N;SH;Santa Elena
+N;SI;Eslovenia
+N;SJ;Svalbard y Jan Mayen
+N;SK;Eslovaquia
+N;SL;Sierra Leona
+N;SM;San Marino
+N;SN;Senegal
+N;SO;Somalia
+N;SR;Surinam
+N;SS;Sudán del Sur
+N;ST;Santo Tomé y Príncipe
+N;SV;El Salvador
+N;SX;Sint Maarten
+N;SY;Siria
+N;SZ;Esuatini
+N;TA;Tristán de Acuña
+N;TC;Islas Turcas y Caicos
+N;TD;Chad
+N;TF;Territorios Australes Franceses
+N;TG;Togo
+N;TH;Tailandia
+N;TJ;Tayikistán
+N;TK;Tokelau
+N;TL;Timor-Leste
+N;TM;Turkmenistán
+N;TN;Túnez
+N;TO;Tonga
+N;TR;Turquía
+N;TT;Trinidad y Tobago
+N;TV;Tuvalu
+N;TW;Taiwán
+N;TZ;Tanzania
+N;UA;Ucrania
+N;UG;Uganda
+N;UM;Islas menores alejadas de EE. UU.
+N;US;Estados Unidos
+N;UY;Uruguay
+N;UZ;Uzbekistán
+N;VA;Ciudad del Vaticano
+N;VC;San Vicente y las Granadinas
+N;VE;Venezuela
+N;VG;Islas Vírgenes Británicas
+N;VI;Islas Vírgenes de EE. UU.
+N;VN;Vietnam
+N;VU;Vanuatu
+N;WF;Wallis y Futuna
+N;WS;Samoa
+N;XK;Kosovo
+N;YE;Yemen
+N;YT;Mayotte
+N;ZA;Sudáfrica
+N;ZM;Zambia
+N;ZW;Zimbabue

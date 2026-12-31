@@ -91,6 +91,7 @@ final class ImagenesMovil {
 
     private static synchronized void arrancar(Context c, FuenteAndroid.Entrada e) {
         parar();
+        RadioMovil.parar();      // 0.55
         try {
             FuenteAndroid fa = FuenteAndroid.abrir(c, e.id);
             MotorDigitales.Fuente f = fa;

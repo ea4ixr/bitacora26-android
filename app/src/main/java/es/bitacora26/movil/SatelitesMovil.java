@@ -133,7 +133,8 @@ final class SatelitesMovil implements SensorEventListener {
     private String locatorPropio() { String g = prefs.getString("miLocator", ""); return g.isEmpty() ? prefs.getString("gridCuenta", "") : g; }
 
     /** El del GPS, si se ha pedido hoy; si no, null. */
-    private double[] sitioGps() {
+    private double[] sitioGps() { return sitioGps(prefs); }
+    private static double[] sitioGps(SharedPreferences prefs) {
         String[] p = prefs.getString("satSitio", "").split(";");
         if (p.length != 3) return null;
         try {
@@ -142,9 +143,14 @@ final class SatelitesMovil implements SensorEventListener {
     }
 
     private Orbita.Sitio sitio() {
-        double[] p = sitioGps();
-        if (p == null) p = Geo.grid(locatorPropio());
+        double[] p = donde(prefs);
         return p == null ? null : Orbita.Sitio.de(p[0], p[1]);
+    }
+    /** Dónde está: lo del GPS, si se ha pedido hoy; si no, su locator. null = no se sabe. */
+    static double[] donde(SharedPreferences prefs) {
+        double[] p = sitioGps(prefs);
+        String g = prefs.getString("miLocator", "");
+        return p != null ? p : Geo.grid(g.isEmpty() ? prefs.getString("gridCuenta", "") : g);
     }
 
     /** «IN80DK», de una latitud y una longitud. */

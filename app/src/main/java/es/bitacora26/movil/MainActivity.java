@@ -68,7 +68,7 @@ import java.util.TimeZone;
  */
 public class MainActivity extends Activity {
 
-    static final String VERSION = "0.54";
+    static final String VERSION = "0.55";
 
     // Colores (los mismos que las pantallas de ejemplo)
     static final int FONDO = Color.rgb(20, 32, 51), TARJETA = Color.rgb(29, 43, 66), BORDE = Color.rgb(51, 68, 92),
@@ -177,6 +177,8 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         if (actual == this) actual = null;
         if (exportando != null) exportando.cerrar();   // 0.50
+        if (radio != null) radio.parar();      // 0.55
+        if (aviones != null) aviones.parar();
         if (onAir) { String c = cuentaOnAir; hiloCluster.execute(() -> nube.offAir(c)); }
         super.onDestroy();
     }
@@ -204,6 +206,7 @@ public class MainActivity extends Activity {
         if (aireEnMarcha) pararAire();   // con la app en segundo plano no se gastan datos ni batería
         if (satelites != null) satelites.parar();      // 0.54: la brújula, apagada
         if (imagenes != null) imagenes.ocultar();      // las imágenes se siguen recibiendo; solo se deja de pintar
+        if (aviones != null) aviones.parar();      // 0.55: no se piden más aviones; la radio sí sigue sonando
         soltarPtt();   // si estaba transmitiendo con el PTT del móvil, deja de transmitir
         // FT8 y la emisora siguen funcionando en segundo plano (ServicioEnElAire, 0.36)
         ui.removeCallbacks(latido);
@@ -301,6 +304,7 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if ("AIRE".equals(pantalla) && "SATELITES".equals(prefs.getString("aireVista", "")) && satelites != null && satelites.atras()) { irArriba(); mostrar("AIRE"); return; }      // 0.54
+        if ("AIRE".equals(pantalla) && "AVIONES".equals(prefs.getString("aireVista", "")) && aviones != null && aviones.atras()) return;      // 0.55: cierra la ficha
         if ("ACTIVIDADES".equals(pantalla) || "CONFIRMACIONES".equals(pantalla) || "SERVICIOS".equals(pantalla)) mostrar("MAS");
         else if ("AIRE".equals(pantalla) && "MAS".equals(pestanaDe("AIRE"))) mostrar("MAS");   // 0.38: Clúster y Propagación vuelven a Más
         else if ("CW_APRENDER".equals(pantalla)) mostrar("AIRE");   // 0.48
@@ -509,6 +513,8 @@ public class MainActivity extends Activity {
     void mostrar(String p) {
         if (satelites != null) { if ("AIRE".equals(p) && "SATELITES".equals(prefs.getString("aireVista", ""))) satelites.parar(); else satelites.salir(); }      // 0.54
         if (imagenes != null) imagenes.ocultar();
+        if (radio != null) radio.parar();      // 0.55: se deja de pintar; la radio sigue sonando
+        if (aviones != null) aviones.parar();
         if (!"AIRE".equals(p) && aireEnMarcha) pararAire();   // al salir de «En el aire» se cierran el clúster y PSK Reporter
         listaCluster = null; pestanasCluster = null; estadoCluster = null; pieCluster = null;
         tablaProp = null; mapaProp = null; lPsk = null; lClu = null; lPrev = null;
@@ -530,7 +536,11 @@ public class MainActivity extends Activity {
         marco.removeAllViews();
         mapa = null;
         if ("LOG".equals(p)) pantallaLog();
-        else {
+        else if ("AIRE".equals(p) && "AVIONES".equals(prefs.getString("aireVista", ""))) {      // 0.55: el mapa, a toda la pantalla
+            if (aireEnMarcha) pararAire();
+            if (aviones == null) aviones = new AvionesMovil(this, prefs);
+            aviones.pintar(marco);
+        } else {
             pantallaConScroll();
             switch (p) {
                 case "AIRE": pantallaAire(); break;
@@ -554,7 +564,7 @@ public class MainActivity extends Activity {
         if ("AIRE".equals(p)) {   // 0.38: la Emisora está en Contacto; Clúster y Propagación, en Más
             String v = prefs.getString("aireVista", "DIGITALES");
             if ("EMISORA".equals(v)) return "CONTACTO";
-            if ("CLUSTER".equals(v) || "PROPAGACION".equals(v) || "SATELITES".equals(v)) return "MAS";
+            if ("CLUSTER".equals(v) || "PROPAGACION".equals(v) || "SATELITES".equals(v) || "RADIO".equals(v) || "AVIONES".equals(v)) return "MAS";
         }
         return p;
     }
@@ -1714,6 +1724,19 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ 0.54: Satélites y las imágenes (SSTV)
     private SatelitesMovil satelites;
     private ImagenesMovil imagenes;
+    // 0.55
+    private RadioPantalla radio;
+    private AvionesMovil aviones;
+
+    void radioLlenar() { if (radio != null && "AIRE".equals(pantalla) && "RADIO".equals(prefs.getString("aireVista", ""))) radio.llega(); }
+    /** Con Digitales en marcha no se pone la radio: se estorbarían, y nada de esto puede acabar saliendo por la emisora. «» = libre. */
+    String ocupadoConDigitales() { return digEscuchando() || ImagenesMovil.escuchando() || QsoMovil.txActivo ? "Estás escuchando en Digitales: páralo allí antes." : ""; }
+    void aLaFrecuencia(long hz, String modo) { catOrden(() -> CatMovil.irA(hz, modo)); }
+    /** Dónde está el móvil, también para el mapa de aviones. */
+    void usarGps() {
+        if (satelites == null) satelites = new SatelitesMovil(this, prefs);
+        satelites.usarGps();
+    }
 
     /** De Satélites: el contacto, preparado con su banda, su modo, las dos frecuencias y la vía. */
     void apuntarPorSatelite(String sat, String modo, long sube, long baja) {
@@ -1756,9 +1779,9 @@ public class MainActivity extends Activity {
 
     private void pantallaAire() {
         String vista = prefs.getString("aireVista", "DIGITALES");
-        boolean sat = "SATELITES".equals(vista), deMas = "CLUSTER".equals(vista) || "PROPAGACION".equals(vista) || sat;      // 0.54: Satélites
+        boolean ra = "RADIO".equals(vista), sat = "SATELITES".equals(vista), deMas = "CLUSTER".equals(vista) || "PROPAGACION".equals(vista) || sat || ra;      // 0.54: Satélites; 0.55: Radio
         contenido.addView(titulo("EMISORA".equals(vista) ? "Emisora" : "CLUSTER".equals(vista) ? "Clúster"
-                : "PROPAGACION".equals(vista) ? "Propagación" : sat ? "Satélites" : "Digitales"));
+                : "PROPAGACION".equals(vista) ? "Propagación" : sat ? "Satélites" : ra ? "Radio" : "Digitales"));
         if ("EMISORA".equals(vista) || deMas && !(sat && SatelitesMovil.conPase())) {   // 0.38: se vuelve a donde se abrió
             Button vol = boton(deMas ? "‹ Volver a Más" : "‹ Volver a Contacto", TARJETA, TEXTO);
             vol.setTextSize(13);
@@ -1766,7 +1789,7 @@ public class MainActivity extends Activity {
             vol.setOnClickListener(v -> mostrar(deMas ? "MAS" : "CONTACTO"));
             contenido.addView(vol, new LinearLayout.LayoutParams(-2, dp(42)));
         }
-        if (deMas && !sat) {
+        if (deMas && !sat && !ra) {
             LinearLayout t = tarjeta();
             t.addView(texto(onAir ? "ON AIR: estás en el Cluster de Bitácora 26 como " + indicativoOnAir() : "No estás ON AIR", 16, onAir ? ROJO : TEXTO, true));
             t.addView(texto("El botón ON AIR está en la pestaña Contacto, al lado de HF y CB.", 13, GRIS, false));
@@ -1820,6 +1843,12 @@ public class MainActivity extends Activity {
             if (aireEnMarcha) pararAire();
             if (satelites == null) satelites = new SatelitesMovil(this, prefs);
             satelites.pintar(contenido);
+            return;
+        }
+        if (ra) {      // 0.55
+            if (aireEnMarcha) pararAire();
+            if (radio == null) radio = new RadioPantalla(this, prefs);
+            radio.pintar(contenido, marco);
             return;
         }
         if ("PROPAGACION".equals(vista)) pantallaPropagacion(); else pantallaCluster();
@@ -2325,7 +2354,7 @@ public class MainActivity extends Activity {
     private static final List<LineaDig> digLineas = new ArrayList<>();
     private static volatile double digNivelDb = 0;
     private static volatile String digEstado = "";
-    private static volatile MainActivity actual;          // la pantalla de la app que se ve ahora (o null)
+    static volatile MainActivity actual;          // la pantalla de la app que se ve ahora (o null)
     private CascadaVista digCascada;
     private LinearLayout digLista;
     private TextView digReloj, digNivelTxt, digEstadoTxt;
@@ -2941,6 +2970,7 @@ public class MainActivity extends Activity {
     /** «Cerrar todo» (aquí y en el aviso): deja de escuchar, deja de transmitir, desconecta la emisora y cierra la app. */
     static void cerrarTodo(Context c) {
         QsoMovil.parar("Cerrado.");
+        RadioMovil.parar();      // 0.55
         if (digMotor != null) digMotor.parar();
         ImagenesMovil.parar();
         AltavozMovil.apagar();
@@ -2961,7 +2991,7 @@ public class MainActivity extends Activity {
         if (codigo == SatelitesMovil.PERMISO_SITIO && satelites != null) {      // 0.54
             boolean si = false;
             for (int r : respuestas) si |= r == android.content.pm.PackageManager.PERMISSION_GRANTED;
-            if (si) satelites.usarGps(); else Toast.makeText(this, "Sin ese permiso, los pases se calculan desde tu locator.", Toast.LENGTH_LONG).show();
+            if (si) satelites.usarGps(); else Toast.makeText(this, "Sin ese permiso, se usa tu locator.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -3308,6 +3338,7 @@ public class MainActivity extends Activity {
             o.profundidad = 2;   // en el móvil: normal (a fondo tarda demasiado en algunos móviles)
             digMotor.ponerOpciones(o);
             digMotor.ponerModo(modoDig());
+            RadioMovil.parar();      // 0.55
             digMotor.arrancar(f);
             if ("FTX".equals(prefs.getString("digTipo", "FTX"))) FiltroFt8.abrir();   // 0.51: el filtro de la FT-891, abierto
             FuenteAndroid.medidaYEmpezar();
@@ -5924,6 +5955,9 @@ public class MainActivity extends Activity {
         opcionMas("Clúster", "Estaciones de Bitácora 26 y avisos de los clústeres DX", () -> abrirAire("CLUSTER"));
         opcionMas("Propagación", "Quién te oye y a quién oyes (PSK Reporter)", () -> abrirAire("PROPAGACION"));
         opcionMas("Satélites", "Cuáles pasan por encima de ti, hacia dónde apuntar y en qué frecuencias", () -> abrirAire("SATELITES"));      // 0.54
+        contenido.addView(rotulo("RADIO Y AVIONES"));      // 0.55
+        opcionMas("Radio", "Emisoras por internet y quién emite en onda corta", () -> { irArriba(); abrirAire("RADIO"); });
+        opcionMas("Aviones", "Los que hay ahora en el mapa, y la ficha de cada uno", () -> abrirAire("AVIONES"));
         contenido.addView(rotulo("CLUSTER (ON AIR)"));
         if (nube.conectada()) opcionMas("Cuenta de Bitácora 26: " + nube.cuenta(), "Para salir en el Cluster con ON AIR · pulsa para desconectar", this::desconectarCuenta);
         else opcionMas("Conectar mi cuenta de Bitácora 26", "Solo hace falta para salir en el Cluster con ON AIR", this::conectarCuenta);
@@ -5953,7 +5987,7 @@ public class MainActivity extends Activity {
         opcionMas("Enviar el registro de fallos", "Si algo no funciona como esperas, manda lo que ha hecho la app", this::enviarRegistro);
         opcionMas("Acerca de Bitácora 26 móvil " + VERSION, "bitacora26.es · EA4IXR", () ->
                 new AlertDialog.Builder(this).setTitle("Bitácora 26 móvil " + VERSION)
-                        .setMessage("Acompañante de Bitácora 26 para PC.\n\nLa hora se guarda siempre en UTC.\n\nMapa: © colaboradores de OpenStreetMap.\nSatélites: órbitas y quién se oye, AMSAT; frecuencias, SatNOGS DB (CC BY-SA 4.0).\nImágenes SSTV: descodificador de Robot36, de Ahmet Inan (0BSD).\n\nbitacora26.es · EA4IXR")
+                        .setMessage("Acompañante de Bitácora 26 para PC.\n\nLa hora se guarda siempre en UTC.\n\nMapa: © colaboradores de OpenStreetMap.\nSatélites: órbitas y quién se oye, AMSAT; frecuencias, SatNOGS DB (CC BY-SA 4.0).\nImágenes SSTV: descodificador de Robot36, de Ahmet Inan (0BSD).\nRadio: radio-browser.info; onda corta, lista EiBi de Eike Bierwirth.\nAviones: adsb.lol (ODbL) y adsb.fi; rutas, adsbdb.com; fotos, airport-data.com; aeropuertos, OurAirports; compañías y modelos, Virtual Radar Server.\n\nbitacora26.es · EA4IXR")
                         .setPositiveButton("Vale", null)
                         .setNeutralButton("Abrir la web", (x, y) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://bitacora26.es"))))
                         .show());
