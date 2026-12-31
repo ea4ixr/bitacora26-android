@@ -88,6 +88,8 @@ final class AvionesMovil {
         marco.addView(todo, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout f = new LinearLayout(a);
+
+        f.setBaselineAligned(false);
         f.setGravity(Gravity.CENTER_VERTICAL);
         Button vol = a.ficha("‹ Más", false);
         vol.setTextSize(13);
@@ -103,6 +105,8 @@ final class AvionesMovil {
         todo.addView(f);
 
         LinearLayout b = new LinearLayout(a);
+
+        b.setBaselineAligned(false);
         EditText busca = a.campo("Vuelo o matrícula", false, 15);
         busca.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         busca.setOnEditorActionListener((v, que, e) -> { buscar(busca); return true; });
@@ -176,7 +180,7 @@ final class AvionesMovil {
         trafico.cada = cm != null && cm.isActiveNetworkMetered() ? 10_000 : 5_000;      // con los datos del móvil, la mitad de gasto
         poner(aviso, "Buscando los aviones…");
         if (listo) reloj.run();
-        else new Thread(() -> { DatosAviones.cargar(); ui.post(() -> { listo = true; if (actual == this && mapa != null) reloj.run(); }); }, "DatosAviones").start();
+        else new Thread(() -> { DatosAviones.cargar(); try { OndaCorta.cargar(a.getAssets().open("radio_codigos.txt")); } catch (java.io.IOException e) { RegistroMovil.info("Aviones: " + e); } ui.post(() -> { listo = true; if (actual == this && mapa != null) reloj.run(); }); }, "DatosAviones").start();
     }
 
     /** Se deja de pedir: la pantalla se tapa o se cambia. */

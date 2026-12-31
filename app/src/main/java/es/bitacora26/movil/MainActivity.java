@@ -515,6 +515,8 @@ public class MainActivity extends Activity {
         if (imagenes != null) imagenes.ocultar();
         if (radio != null) radio.parar();      // 0.55: se deja de pintar; la radio sigue sonando
         if (aviones != null) aviones.parar();
+        boolean fija = "AIRE".equals(p) && ("RADIO".equals(prefs.getString("aireVista", "")) || "AVIONES".equals(prefs.getString("aireVista", "")));      // en estas dos, como en Satélites, la pantalla no gira: al girar, Android rehace la app y volvería a Contacto
+        if (fija != fijada) { fijada = fija; setRequestedOrientation(fija ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); }
         if (!"AIRE".equals(p) && aireEnMarcha) pararAire();   // al salir de «En el aire» se cierran el clúster y PSK Reporter
         listaCluster = null; pestanasCluster = null; estadoCluster = null; pieCluster = null;
         tablaProp = null; mapaProp = null; lPsk = null; lClu = null; lPrev = null;
@@ -1727,6 +1729,7 @@ public class MainActivity extends Activity {
     // 0.55
     private RadioPantalla radio;
     private AvionesMovil aviones;
+    private boolean fijada = false;
 
     void radioLlenar() { if (radio != null && "AIRE".equals(pantalla) && "RADIO".equals(prefs.getString("aireVista", ""))) radio.llega(); }
     /** Con Digitales en marcha no se pone la radio: se estorbarían, y nada de esto puede acabar saliendo por la emisora. «» = libre. */

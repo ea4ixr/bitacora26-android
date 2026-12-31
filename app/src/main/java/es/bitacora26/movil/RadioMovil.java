@@ -30,7 +30,7 @@ final class RadioMovil {
     private static RadioInternet.Puente puente;
     private static WifiManager.WifiLock wifi;
     private static String url = "", nombre = "", iso = "", estado = "", fallo = "";
-    private static boolean activa = false, sono = false, directa = false, callada = false, cambiando = false;
+    private static boolean activa = false, sono = false, directa = false, callada = false, cambiando = false, preparada = false;
     private static int fallos = 0, vez = 0;
     private static long empezo = 0;
     /** Los que quieren enterarse de los cambios: la pantalla y el aviso. */
@@ -102,13 +102,13 @@ final class RadioMovil {
         int v = ++vez;
         soltar();
         empezo = System.currentTimeMillis();
-        boolean[] lista = {false};
+        preparada = false;
         try {
             if (!directa) puente = new RadioInternet.Puente(url, () -> ui.post(() -> { if (v == vez) delPuente(); }));
             MediaPlayer m = toca = new MediaPlayer();
             m.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             m.setWakeMode(app, PowerManager.PARTIAL_WAKE_LOCK);
-            m.setOnPreparedListener(x -> { if (v == vez) { lista[0] = true; porElMovil(x); x.start(); sono = true; decir(""); } });
+            m.setOnPreparedListener(x -> { if (v == vez) { preparada = true; porElMovil(x); x.start(); sono = true; decir(""); } });
             m.setOnInfoListener((x, que, y) -> {
                 if (v != vez) return true;
                 if (que == MediaPlayer.MEDIA_INFO_BUFFERING_START) decir("Esperando a que llegue…");
@@ -119,7 +119,7 @@ final class RadioMovil {
             m.setOnErrorListener((x, que, y) -> { if (v == vez) otraVez(puente != null && !puente.fallo().isEmpty() ? puente.fallo() : y == MediaPlayer.MEDIA_ERROR_UNSUPPORTED || y == MediaPlayer.MEDIA_ERROR_MALFORMED ? "emite en un formato que el móvil no sabe tocar" : "se ha cortado"); return true; });
             m.setDataSource(directa ? url : puente.direccion());
             m.prepareAsync();
-            ui.postDelayed(() -> { if (v == vez && activa && !lista[0]) otraVez("no contesta"); }, 25_000);      // hay emisoras que cogen la llamada y no mandan nada
+            ui.postDelayed(() -> { if (v == vez && activa && !preparada) otraVez("no contesta"); }, 25_000);      // hay emisoras que cogen la llamada y no mandan nada
         } catch (Exception e) { otraVez(e.getMessage() == null ? "no se puede abrir" : e.getMessage()); }
     }
     /** Con la tarjeta USB puesta, Android manda el sonido a ella: aquí se le dice que no. */
@@ -132,7 +132,10 @@ final class RadioMovil {
     private static void delPuente() {
         if (!activa) return;
         if (puente != null && !puente.directa().isEmpty() && !directa) { directa = true; url = puente.directa(); abrir(); return; }
-        cambia();      // ha cambiado el título de lo que suena
+        String f = puente == null || preparada ? "" : puente.fallo();
+        if (f.matches("contesta 4.*|contesta con una página.*|la dirección.*|la lista.*|da vueltas.*")) { parar(); fallo = "No se puede oír: " + f + "."; cambia(); }      // probar otra vez no lo arregla
+        else if (!f.isEmpty()) otraVez(f);
+        else cambia();      // ha cambiado el título de lo que suena
     }
 
     private static void otraVez(String porque) {

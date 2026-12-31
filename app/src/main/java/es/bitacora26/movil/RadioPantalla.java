@@ -67,6 +67,7 @@ final class RadioPantalla {
         RadioMovil.alCambiar.addIfAbsent(cambia);
         String cual = prefs.getString("radioPestana", NET);
         LinearLayout f = new LinearLayout(a);
+        f.setBaselineAligned(false);
         String[][] p = {{NET, "Por internet"}, {OC, "Onda corta"}, {MIAS, "Guardadas"}};
         for (int i = 0; i < p.length; i++) {
             Button b = a.ficha(p[i][1], cual.equals(p[i][0]));
@@ -114,6 +115,7 @@ final class RadioPantalla {
     private Button desplegable(String t) { Button b = a.ficha(t + " ▾", false); b.setTextSize(13); b.setSingleLine(true); b.setEllipsize(TextUtils.TruncateAt.END); return b; }
     private void dos(LinearLayout c, View x, View y) {
         LinearLayout f = new LinearLayout(a);
+        f.setBaselineAligned(false);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1), q = new LinearLayout.LayoutParams(0, -2, 1);
         q.leftMargin = a.dp(6);
         f.addView(x, p);
@@ -126,6 +128,7 @@ final class RadioPantalla {
     /** Una emisora de la lista. */
     private void fila(String clave, String izquierda, String nombre, String que, String iso, Runnable tocar, Runnable quitar) {
         LinearLayout f = new LinearLayout(a);
+        f.setBaselineAligned(false);
         f.setGravity(Gravity.CENTER_VERTICAL);
         f.setPadding(a.dp(12), a.dp(9), a.dp(12), a.dp(9));
         f.setMinimumHeight(a.dp(54));
@@ -183,6 +186,7 @@ final class RadioPantalla {
     private String estilo() { return prefs.getString("radioEstilo", ""); }
     private void porInternet(LinearLayout c) {
         LinearLayout f = new LinearLayout(a);
+        f.setBaselineAligned(false);
         EditText n = campo("Nombre de la emisora", nombreNet);
         Button b = a.boton("Buscar", MainActivity.NARANJA, MainActivity.OSCURO);
         b.setTextSize(14);
