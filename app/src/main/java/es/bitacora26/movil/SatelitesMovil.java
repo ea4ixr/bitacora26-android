@@ -481,6 +481,9 @@ final class SatelitesMovil implements SensorEventListener {
         } catch (ActivityNotFoundException | SecurityException e) { Toast.makeText(a, "No encuentro el reloj del móvil para poner la alarma.", Toast.LENGTH_LONG).show(); }
     }
 
+    /** Escribe solo si ha cambiado: estas pantallas se refrescan varias veces por segundo, y así gastan menos batería. */
+    static void di(TextView v, String t) { if (!t.contentEquals(v.getText())) v.setText(t); }
+
     /** Cada poco, mientras se mira un pase: por dónde va, hacia dónde girar y las frecuencias de ese momento. */
     private final Runnable alPase = new Runnable() {
         @Override public void run() {
@@ -492,11 +495,11 @@ final class SatelitesMovil implements SensorEventListener {
             Orbita.Pase p = elegida.pase();
             Orbita.Vista v = elegida.sat().orbita().desde(q, t);
             boolean ya = p.sale() <= t && t < p.pone();
-            cuando.setText(ya ? "Pasando ahora: quedan " + cuenta(p.pone() - t) : t < p.sale() ? "Empieza en " + cuenta(p.sale() - t) : "Ya se ha puesto");
+            di(cuando, ya ? "Pasando ahora: quedan " + cuenta(p.pone() - t) : t < p.sale() ? "Empieza en " + cuenta(p.sale() - t) : "Ya se ha puesto");
             cuando.setTextColor(ya ? MainActivity.VERDE : CLARO);
             double r = ya && v != null ? v.rumbo() : t < p.sale() ? p.rumboSale() : p.rumboPone(), h = ya && v != null ? Math.max(0, v.altura()) : 0;
-            rumbo.setText(Math.round(r) % 360 + "° " + Orbita.hacia(r));
-            altura.setText(Math.round(h) + "°");
+            di(rumbo, Math.round(r) % 360 + "° " + Orbita.hacia(r));
+            di(altura, Math.round(h) + "°");
             double[] m = conBrujula && apuntaLista ? mira() : null;
             cielo.ahora(ya ? v : null, m);
             guiar(r, h, m, ya, t < p.sale());
@@ -507,13 +510,13 @@ final class SatelitesMovil implements SensorEventListener {
             long b = baja, u = c.subidaDe(Math.max(c.bajaDe(), Math.min(c.bajaA(), b)));
             if (w != null) {
                 long e = w.seOye(b) + c.corre();
-                escuchas.setText(mhz(e, 4));
-                escuchasNota.setText((c.que().equals(Satelites.TIEMPO) ? "Fotos del tiempo: hace falta un RTL-SDR en el PC" : c.modoBaja() + (c.nota().isEmpty() ? "" : " · " + c.nota()) + (c.corre() != 0 ? " (sonará a 700 Hz)" : ""))
+                di(escuchas, mhz(e, 4));
+                di(escuchasNota, (c.que().equals(Satelites.TIEMPO) ? "Fotos del tiempo: hace falta un RTL-SDR en el PC" : c.modoBaja() + (c.nota().isEmpty() ? "" : " · " + c.nota()) + (c.corre() != 0 ? " (sonará a 700 Hz)" : ""))
                         + (c.fm() ? "\nEn un walkie: " + mhz(Math.round(e / 5000.0) * 5000, 3) : "") + " · la del satélite: " + mhz(b, 3));
                 if (transmites != null && u > 0) {
                     long x = w.hayQueTransmitir(u);
-                    transmites.setText(mhz(x, 4));
-                    transmitesNota.setText(c.modoSube() + (c.fm() ? c.tono() > 0 ? " · subtono " + String.format(Locale.ROOT, "%.1f", c.tono()).replace('.', ',') + " Hz" : " · sin subtono" : c.alReves() ? " · va al revés que la bajada" : "")
+                    di(transmites, mhz(x, 4));
+                    di(transmitesNota, c.modoSube() + (c.fm() ? c.tono() > 0 ? " · subtono " + String.format(Locale.ROOT, "%.1f", c.tono()).replace('.', ',') + " Hz" : " · sin subtono" : c.alReves() ? " · va al revés que la bajada" : "")
                             + (c.fm() ? "\nEn un walkie: " + mhz(Math.round(x / 5000.0) * 5000, 3) : "") + " · la del satélite: " + mhz(u, 3));
                 }
             }
@@ -568,10 +571,10 @@ final class SatelitesMovil implements SensorEventListener {
 
     private void guiar(double r, double h, double[] m, boolean ya, boolean antes) {
         if (m == null) return;
-        if (malAjustada) { guia.setText("Brújula sin ajustar:\nmueve el móvil haciendo un ocho"); guia.setTextColor(MainActivity.NARANJA); return; }
-        if (!ya && !antes) { guia.setText("Ya se ha puesto"); guia.setTextColor(MainActivity.GRIS); return; }
+        if (malAjustada) { di(guia, "Brújula sin ajustar:\nmueve el móvil haciendo un ocho"); guia.setTextColor(MainActivity.NARANJA); return; }
+        if (!ya && !antes) { di(guia, "Ya se ha puesto"); guia.setTextColor(MainActivity.GRIS); return; }
         String t = como(r, h, m);
-        guia.setText(t.isEmpty() ? ya ? "¡Ahí lo tienes! Síguelo" : "Saldrá por ahí" : t);
+        di(guia, t.isEmpty() ? ya ? "¡Ahí lo tienes! Síguelo" : "Saldrá por ahí" : t);
         guia.setTextColor(t.isEmpty() ? MainActivity.VERDE : MainActivity.AZUL);
     }
 

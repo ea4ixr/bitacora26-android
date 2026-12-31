@@ -277,20 +277,20 @@ final class ImagenesMovil {
             acabar.setAlpha(r ? 1 : 0.45f);
             if (r) {
                 int limpia = lector.limpia(), c = lector.corrida();
-                que.setText("Recibiendo " + lector.modo() + ": " + 100 * Math.min(l, h) / h + " % · señal " + (l < 10 ? "…" : limpia >= 80 ? "buena" : limpia >= 45 ? "regular" : "floja"));
+                SatelitesMovil.di(que, "Recibiendo " + lector.modo() + ": " + 100 * Math.min(l, h) / h + " % · señal " + (l < 10 ? "…" : limpia >= 80 ? "buena" : limpia >= 45 ? "regular" : "floja"));
                 que.setTextColor(MainActivity.VERDE);
                 long hz = CatMovil.abierta() && !conMicro ? CatMovil.frecuencia() : 0;
-                ayuda.setText(hz <= 0 || hz >= 100_000_000 || Math.abs(c) < 45 ? "" : "Estás un poco fuera de sintonía: " + (c > 0 != hz < 10_000_000 ? "sube" : "baja") + " el dial unos " + Math.round(Math.abs(c) / 10.0) * 10 + " Hz.");
+                SatelitesMovil.di(ayuda, hz <= 0 || hz >= 100_000_000 || Math.abs(c) < 45 ? "" : "Estás un poco fuera de sintonía: " + (c > 0 != hz < 10_000_000 ? "sube" : "baja") + " el dial unos " + Math.round(Math.abs(c) / 10.0) * 10 + " Hz.");
                 lienzo.llega(lector.pixeles(), lector.ancho(), lector.alto(), l);
             } else {
                 que.setTextColor(MainActivity.TEXTO);
                 boolean mudo = escuchando() && System.currentTimeMillis() - sonidoMs > 5000;
-                que.setText(!escuchando() ? "Parado." : mudo ? "No llega sonido." : "Esperando una imagen…");
-                ayuda.setText(!fallo.isEmpty() && !escuchando() ? fallo : !escuchando() ? "Pulsa ESCUCHAR para recibir imágenes." : mudo ? "Mira que la emisora no esté en silencio." : ultima == null ? "Cuando llegue, se irá dibujando sola. No hace falta tocar nada." : "La última: " + quienEsUltima);
+                SatelitesMovil.di(que, !escuchando() ? "Parado." : mudo ? "No llega sonido." : "Esperando una imagen…");
+                SatelitesMovil.di(ayuda, !fallo.isEmpty() && !escuchando() ? fallo : !escuchando() ? "Pulsa ESCUCHAR para recibir imágenes." : mudo ? "Mira que la emisora no esté en silencio." : ultima == null ? "Cuando llegue, se irá dibujando sola. No hace falta tocar nada." : "La última: " + quienEsUltima);
                 lienzo.quieta(ultima);
             }
             int n = (int) nivel;
-            sonido.setText(!escuchando() ? "" : "Sonido: " + (n < 45 ? "bajo" : n > 80 ? "alto" : "bien"));
+            SatelitesMovil.di(sonido, !escuchando() ? "" : "Sonido: " + (n < 45 ? "bajo" : n > 80 ? "alto" : "bien"));
             sonido.setTextColor(n < 45 || n > 80 ? MainActivity.NARANJA : MainActivity.VERDE);
             if (vistos != cambios) { vistos = cambios; pintarGuardadas(); }
             ui.postDelayed(this, r ? 300 : 700);
