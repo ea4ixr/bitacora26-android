@@ -30,7 +30,7 @@ final class RadioMovil {
     private static RadioInternet.Puente puente;
     private static WifiManager.WifiLock wifi;
     private static String url = "", nombre = "", iso = "", estado = "", fallo = "";
-    private static boolean activa = false, sono = false, directa = false, callada = false;
+    private static boolean activa = false, sono = false, directa = false, callada = false, cambiando = false;
     private static int fallos = 0, vez = 0;
     private static long empezo = 0;
     /** Los que quieren enterarse de los cambios: la pantalla y el aviso. */
@@ -71,14 +71,16 @@ final class RadioMovil {
     }
 
     static void tocar(Context c, String u, String n, String i) {
+        cambiando = true;      // de una emisora a otra, el aviso fijo se queda
         parar();
+        cambiando = false;
         app = c.getApplicationContext();
         url = u;
         nombre = n;
         iso = i;
         fallo = pega(app);
-        if (!fallo.isEmpty()) { cambia(); return; }
-        if (!pideSonido()) { fallo = "Otra app está usando el sonido del móvil."; cambia(); return; }
+        if (!fallo.isEmpty()) { ServicioRadio.actualizar(app); cambia(); return; }
+        if (!pideSonido()) { fallo = "Otra app está usando el sonido del móvil."; ServicioRadio.actualizar(app); cambia(); return; }
         activa = true;
         sono = callada = false;
         fallos = 0;
@@ -166,6 +168,7 @@ final class RadioMovil {
         am.abandonAudioFocus(foco);
         try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception ignored) { }
         wifi = null;
+        if (cambiando) return;
         ServicioRadio.actualizar(app);
         cambia();
     }
