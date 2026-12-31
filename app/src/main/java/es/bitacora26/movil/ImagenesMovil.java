@@ -57,7 +57,7 @@ final class ImagenesMovil {
     private static final int CLARO = Color.rgb(200, 212, 230);
 
     // «static»: sigue recibiendo aunque Android cierre y vuelva a abrir la pantalla de la app, o con la app en segundo plano
-    private static volatile FuenteAndroid fuente;
+    private static volatile MotorDigitales.Fuente fuente;
     private static volatile boolean conMicro = true;
     private static volatile double nivel = 0;
     private static volatile long sonidoMs = 0;
@@ -92,7 +92,8 @@ final class ImagenesMovil {
     private static synchronized void arrancar(Context c, FuenteAndroid.Entrada e) {
         parar();
         try {
-            FuenteAndroid f = FuenteAndroid.abrir(c, e.id);
+            FuenteAndroid fa = FuenteAndroid.abrir(c, e.id);
+            MotorDigitales.Fuente f = fa;
             conMicro = !e.usb;
             fallo = "";
             sonidoMs = System.currentTimeMillis();
@@ -100,8 +101,9 @@ final class ImagenesMovil {
             Thread t = new Thread(() -> {
                 float[] b = new float[MotorDigitales.FS];
                 while (fuente == f) {
-                    int n = f.leer(b);
-                    if (n <= 0) { try { Thread.sleep(20); } catch (InterruptedException x) { return; } continue; }
+                    int n = 0;
+                    try { n = f.leer(b); if (n <= 0) Thread.sleep(20); } catch (InterruptedException x) { return; } catch (Exception x) { fallo = "Se ha cortado la entrada de sonido: " + x.getMessage(); }
+                    if (n <= 0) continue;
                     double s = 0;
                     for (int i = 0; i < n; i++) s += b[i] * b[i];
                     nivel = s > 0 ? 10 * Math.log10(s / n) : 0;
@@ -111,13 +113,13 @@ final class ImagenesMovil {
             }, "SSTV");
             t.setDaemon(true);
             t.start();
-            CatMovil.registro("SSTV: escuchando (" + f.como + ")");
+            CatMovil.registro("SSTV: escuchando (" + fa.como + ")");
         } catch (Exception x) { fallo = "No se puede escuchar: " + x.getMessage(); }
     }
 
     /** Deja de escuchar; si estaba llegando una imagen, se queda con lo que haya. */
     static synchronized void parar() {
-        FuenteAndroid f = fuente;
+        MotorDigitales.Fuente f = fuente;
         fuente = null;
         if (f != null) { f.close(); lector.parar(); }
     }

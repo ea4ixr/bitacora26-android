@@ -49,7 +49,7 @@ public class ServicioEnElAire extends Service {
         Intent abrir = getPackageManager().getLaunchIntentForPackage(getPackageName());
         PendingIntent pi = PendingIntent.getActivity(this, 0, abrir, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String texto = (CatMovil.abierta() ? CatMovil.modeloCorto(CatMovil.modelo) + " conectada" : "")
-                + (escuchando ? (CatMovil.abierta() ? " · " : "") + ImagenesMovil.escuchando() ? "esperando imágenes (SSTV)" : "escuchando FT8/FT4" : "");
+                + (escuchando ? (CatMovil.abierta() ? " · " : "") + (ImagenesMovil.escuchando() ? "esperando imágenes (SSTV)" : "escuchando FT8/FT4") : "");
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CANAL) : new Notification.Builder(this);
         Notification n = nb.setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Bitácora 26 en el aire").setContentText(texto)
                 .setContentIntent(pi).setOngoing(true)
