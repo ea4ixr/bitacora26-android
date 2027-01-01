@@ -1362,7 +1362,7 @@ public class MainActivity extends Activity {
                     m.setPosition(new GeoPoint(fp[0], fp[1]));
                     m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
                     m.setTitle(q.indicativo);
-                    if (casa != null) m.setSnippet(String.format(Locale.ROOT, "%,d km", Geo.km(casa, fp)).replace(',', ' '));   // debajo del indicativo
+                    if (casa != null) m.setSnippet(SeleccionExportar.miles(Geo.km(casa, fp)).replace('.', ' ') + " km");   // debajo del indicativo. Con Locale.ROOT, los miles cerraban la app en Android 7.0 («divide by zero»)
                     String[] pq = Paises.de(this, q.indicativo, q.banda);
                     Bitmap bq = pq == null ? null : Paises.bandera(this, pq[0]);
                     if (bq != null) m.setImage(new BitmapDrawable(getResources(), Bitmap.createScaledBitmap(bq, dp(36), dp(24), true)));   // bandera en el bocadillo
@@ -1374,7 +1374,7 @@ public class MainActivity extends Activity {
                     View f = filas.get(q.uuid);
                     if (f != null && casa != null) {
                         TextView km = f.findViewWithTag("km");
-                        if (km != null) km.setText(String.format(Locale.ROOT, "%,d km", Geo.km(casa, fp)).replace(',', ' '));
+                        if (km != null) km.setText(SeleccionExportar.miles(Geo.km(casa, fp)).replace('.', ' ') + " km");
                     }
                     if (el) este.getController().animateTo(m.getPosition());
                     este.invalidate();
