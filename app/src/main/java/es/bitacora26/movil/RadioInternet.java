@@ -101,10 +101,13 @@ final class RadioInternet {
         String directa() { return directa; }
         /** Lo que ha llegado de la emisora hasta ahora. */
         long bytes() { return bytes; }
+        /** 0.56: se cierra aparte. Android no deja usar la red desde el hilo de la pantalla, y cerrar una emisora https la usa: la app se cerraba. */
         void cerrar() {
             viva = false;
-            cerrar(puerta);
-            synchronized (abiertos) { for (Socket s : abiertos) cerrar(s); abiertos.clear(); }
+            hilo(() -> {
+                cerrar(puerta);
+                synchronized (abiertos) { for (Socket s : abiertos) cerrar(s); abiertos.clear(); }
+            });
         }
         private static void cerrar(Closeable c) { if (c != null) try { c.close(); } catch (IOException ignored) { } }
 
